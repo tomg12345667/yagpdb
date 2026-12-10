@@ -40,6 +40,11 @@ the punishment, is an <a href="https://help.yagpdb.xyz/docs/reference/templates/
                             Ban <span
                                 class="indicator indicator-{{if .ModConfig.BanEnabled}}success{{else}}danger{{end}}"></span>
                         </a></li>
+                    <li class="nav-item"><a class="nav-link" href="#softban" aria-controls="softban" role="tab"
+                            data-toggle="tab">
+                            Softban <span
+                                class="indicator indicator-{{if .ModConfig.SoftbanEnabled}}success{{else}}danger{{end}}"></span>
+                        </a></li>
                     <li class="nav-item"><a class="nav-link" href="#warn" aria-controls="warnings" role="tab"
                             data-toggle="tab">
                             Warnings <span
@@ -52,6 +57,7 @@ the punishment, is an <a href="https://help.yagpdb.xyz/docs/reference/templates/
                     <div role="tabpanel" class="tab-pane" id="timeout">{{template "moderation_timeout" .}}</div>
                     <div role="tabpanel" class="tab-pane" id="kick">{{template "moderation_kick" .}}</div>
                     <div role="tabpanel" class="tab-pane" id="ban">{{template "moderation_ban" .}}</div>
+                    <div role="tabpanel" class="tab-pane" id="softban">{{template "moderation_softban" .}}</div>
                     <div role="tabpanel" class="tab-pane" id="warn">{{template "moderation_warn" .}}</div>
                 </div>
             </div>
@@ -564,6 +570,58 @@ the punishment, is an <a href="https://help.yagpdb.xyz/docs/reference/templates/
     <div class="col">
         <a class="mb-1 mt-1 mr-1 modal-basic btn btn-info btn-sm" href="#clear-server-warnings-modal">Delete all
             warnings</a>
+    </div>
+</div>
+{{end}}
+
+{{define "moderation_softban"}}
+<p>A softban bans someone and unbans them straight away. Discord deletes their recent messages along the way, and
+    they can rejoin with a normal invite. It's useful for clearing out spam without a permanent ban.</p>
+<ul>
+    <li>They get sent a DM before the softban</li>
+    <li>If you have the modlog enabled, the softban is logged there, with the last 100 messages from the channel</li>
+    <li>Works with user IDs too, to clean up after someone who already left</li>
+</ul>
+<div class="row">
+    <div class="col-sm">
+        {{checkbox "SoftbanEnabled" "SoftbanEnabled" "Enable the Softban command" .ModConfig.SoftbanEnabled}}
+        <p>
+            <code>/softban @user some reason</code><br />
+            Only users with ban permission can use this (or with roles specified below).<br />
+            Add <code>-ddays 3</code> to a text command to choose how many days of messages to delete.
+        </p>
+        <hr />
+
+        <div class="form-group">
+            <label>Users with the following roles will have permission to use the softban command</label><br>
+            <select class="multiselect" name="SoftbanCmdRoles" data-plugin-multiselect multiple="multiple">
+                {{roleOptionsMulti .ActiveGuild.Roles nil .ModConfig.SoftbanCmdRoles}}
+            </select>
+        </div>
+        <hr />
+
+        {{checkbox "SoftbanReasonOptional" "SoftbanReasonOptional" "Make the <code>reason</code> optional" .ModConfig.SoftbanReasonOptional}}
+        <hr />
+
+        <div class="form-group">
+            <label>Days of messages to delete. Range 1 to 7.</label>
+            <input type="number" min="1" max="7" name="SoftbanDeleteDays" class="form-control"
+                value="{{.ModConfig.SoftbanDeleteDays}}">
+        </div>
+        <hr />
+    </div>
+    <div class="col-sm">
+        <div class="form-group" data-cm-scope="SoftbanMessage">
+            <label>Softban DM</label>
+            {{template "codemirror_toggle_for" "SoftbanMessage"}}
+            <textarea rows="5" class="form-control template-editor" name="SoftbanMessage"
+                placeholder="{{.DefaultSoftbanDMMessage}}">{{or .ModConfig.SoftbanMessage .DefaultSoftbanDMMessage}}</textarea>
+            <p class="help-block mb-2">Leave empty to use the default message.</p>
+            <p class="help-block">Available template data:<br />
+                {{template "template_helper_user"}} - The user being softbanned<br />
+                <code>{{"{{.Reason}}"}}</code> - The reason specified in the softban<br />
+                {{template "template_helper_mod_author"}}</p>
+        </div>
     </div>
 </div>
 {{end}}

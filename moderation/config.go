@@ -20,6 +20,9 @@ func SaveConfig(config *Config) error {
 	if err != nil {
 		return err
 	}
+	if err := saveSoftbanConfig(context.Background(), config); err != nil {
+		return err
+	}
 	pubsub.Publish("invalidate_moderation_config_cache", config.GuildID, nil)
 	// The feature flags are worked out from the cached config, which only the bot clears through pubsub.
 	configCache.Delete(cacheKey(config.GuildID))
@@ -32,16 +35,22 @@ func SaveConfig(config *Config) error {
 }
 
 func FetchConfig(guildID int64) (*Config, error) {
+	var config *Config
 	conf, err := models.FindModerationConfigG(context.Background(), guildID)
-	if err == nil {
-		return configFromModel(conf), nil
+	switch {
+	case err == nil:
+		config = configFromModel(conf)
+	case err == sql.ErrNoRows:
+		config = &Config{GuildID: guildID}
+	default:
+		return nil, err
 	}
 
-	if err == sql.ErrNoRows {
-		return &Config{GuildID: guildID}, nil
+	if err := loadSoftbanConfig(context.Background(), config); err != nil {
+		return nil, err
 	}
 
-	return nil, err
+	return config, nil
 }
 
 // For legacy reasons, many columns in the database schema are marked as
@@ -68,6 +77,13 @@ type Config struct {
 	BanReasonOptional    bool
 	BanMessage           string     `valid:"template,5000"`
 	DefaultBanDeleteDays null.Int64 `valid:"0,7"`
+
+	// Softban (stored in moderation_softban_configs, see softban.go)
+	SoftbanEnabled        bool
+	SoftbanCmdRoles       types.Int64Array `valid:"role,true"`
+	SoftbanReasonOptional bool
+	SoftbanMessage        string `valid:"template,5000"`
+	SoftbanDeleteDays     int64  `valid:"1,7"`
 
 	// Ban appeals
 	BanAppealsEnabled  bool

@@ -58,6 +58,7 @@ func HandleModeration(w http.ResponseWriter, r *http.Request) (web.TemplateData,
 
 	templateData["DefaultDMMessage"] = DefaultDMMessage
 	templateData["DefaultBanDMMessage"] = DefaultBanDMMessage
+	templateData["DefaultSoftbanDMMessage"] = DefaultSoftbanDMMessage
 	templateData["DefaultTimeoutDuration"] = int(DefaultTimeoutDuration.Minutes())
 
 	if _, ok := templateData["ModConfig"]; !ok {
@@ -83,6 +84,7 @@ func HandlePostModeration(w http.ResponseWriter, r *http.Request) (web.TemplateD
 	newConfig.GuildID = activeGuild.ID
 	templateData["DefaultDMMessage"] = DefaultDMMessage
 	templateData["DefaultBanDMMessage"] = DefaultBanDMMessage
+	templateData["DefaultSoftbanDMMessage"] = DefaultSoftbanDMMessage
 
 	if !newConfig.BanAppealsEnabled {
 		// The options are disabled in the form while appeals are off, so they are not submitted.
