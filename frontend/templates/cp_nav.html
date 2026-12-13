@@ -123,6 +123,11 @@
                     <li>
                         <a role="menuitem" tabindex="-1" href="/premium"><i class="fas fa-crown"></i> Premium</a>
                     </li>
+                    {{if .IsBotOwner}}
+                    <li>
+                        <a role="menuitem" tabindex="-1" href="/admin"><i class="fas fa-user-shield"></i> Owner panel</a>
+                    </li>
+                    {{end}}
                 </ul>
             </div>
         </div>

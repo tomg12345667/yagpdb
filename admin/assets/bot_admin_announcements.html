@@ -1,0 +1,92 @@
+{{define "bot_admin_announcements"}}
+
+{{template "cp_head" .}}
+<header class="page-header">
+    <h2>Owner panel &middot; Announcements</h2>
+</header>
+
+{{template "owner_panel_nav" "announcements"}}
+{{template "cp_alerts" .}}
+
+{{if not .AnnouncementsChannelID}}
+<div class="row">
+    <div class="col-lg-8">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Pick an announcements channel first</h2>
+            </header>
+            <div class="card-body">
+                <p>The dashboard homepage shows the messages in one Discord channel. To turn it on:</p>
+                <ol>
+                    <li>Make a channel for announcements that the bot can see and post in.</li>
+                    <li>Copy its ID (Developer Mode on, then right-click the channel, Copy Channel ID).</li>
+                    <li>Add <code>YAGPDB_ANNOUNCEMENTS_CHANNEL=&lt;that ID&gt;</code> to <code>app.env</code> and restart the bot.</li>
+                </ol>
+                <p class="mb-0">Then come back here to post.</p>
+            </div>
+        </section>
+    </div>
+</div>
+{{else}}
+<div class="row">
+    <div class="col-lg-7">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">New announcement</h2>
+            </header>
+            <div class="card-body">
+                <form action="/admin/announcements/post" method="POST">
+                    <div class="form-group">
+                        <label for="ann-title">Title</label>
+                        <input id="ann-title" class="form-control" name="title" type="text" placeholder="Optional">
+                    </div>
+                    <div class="form-group">
+                        <label for="ann-body">Message</label>
+                        <textarea id="ann-body" class="form-control" name="body" rows="8" required
+                            maxlength="{{.MaxAnnouncementLength}}"
+                            placeholder="Discord markdown works: **bold**, *italic*, links, lists."></textarea>
+                        <small class="form-text text-muted">Posted by the bot in channel <code>{{.AnnouncementsChannelID}}</code>
+                            and shown on the dashboard homepage. Mentions won't ping anyone.</small>
+                    </div>
+                    <button type="submit" class="btn btn-success">Post</button>
+                </form>
+            </div>
+        </section>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-lg-7">
+        <h3>On the homepage now</h3>
+        {{if .Announcements}}
+        {{range .Announcements}}
+        <section class="card mb-3">
+            <header class="card-header">
+                <h2 class="card-title float-left">{{.AuthorName}}</h2>
+                <form action="/admin/announcements/delete" method="POST" class="float-right ml-3"
+                    onsubmit="return confirm('Delete this announcement from the channel and the homepage?');">
+                    <input type="hidden" name="message_id" value="{{.Message.ID}}">
+                    <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                </form>
+                <span class="float-right text-muted">{{.ParsedTimestamp.Format "02 Jan 06 15:04"}} UTC</span>
+            </header>
+            <div class="card-body">
+                {{.RenderedBody}}
+                {{range .RenderedEmbeds}}
+                <div class="col-auto" style="border-left: 5px solid {{if ne .ColorHex ""}}{{.ColorHex}}{{else}}black{{end}};">
+                    {{.Content}}
+                </div>
+                {{end}}
+            </div>
+        </section>
+        {{end}}
+        {{else}}
+        <p>Nothing posted yet.</p>
+        {{end}}
+    </div>
+</div>
+{{end}}
+
+{{template "cp_footer" .}}
+
+{{end}}

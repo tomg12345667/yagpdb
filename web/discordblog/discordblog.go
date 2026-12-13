@@ -230,3 +230,9 @@ func GetNewestPosts(limit int) []*Post {
 
 	return dest
 }
+
+// Refresh re-reads the announcements channel right away instead of waiting
+// for the next poll, so changes made from the owner panel show up at once.
+func Refresh(session *discordgo.Session, channel int64) error {
+	return updatePosts(session, channel)
+}

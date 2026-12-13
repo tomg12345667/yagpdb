@@ -2,9 +2,10 @@
 
 {{template "cp_head" .}}
 <header class="page-header">
-    <h2>YAGPDB internal admin panel</h2>
+    <h2>Owner panel &middot; Status</h2>
 </header>
 
+{{template "owner_panel_nav" "status"}}
 {{template "cp_alerts" .}}
 
 <a href="/admin/config" class="btn btn-sm btn-primary">Internal bot config</a>

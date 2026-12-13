@@ -1,0 +1,205 @@
+{{define "bot_admin_premium"}}
+
+{{template "cp_head" .}}
+<header class="page-header">
+    <h2>Owner panel &middot; Premium</h2>
+</header>
+
+{{template "owner_panel_nav" "premium"}}
+{{template "cp_alerts" .}}
+
+{{if .GeneratedCodes}}
+<div class="row">
+    <div class="col">
+        <section class="card card-featured card-featured-success mb-4">
+            <header class="card-header">
+                <h2 class="card-title">New codes</h2>
+            </header>
+            <div class="card-body">
+                <p>Copy these now. They also stay listed under <em>Unused codes</em> until someone redeems them.</p>
+                <pre class="mb-0">{{range .GeneratedCodes}}{{.}}
+{{end}}</pre>
+            </div>
+        </section>
+    </div>
+</div>
+{{end}}
+
+<div class="row">
+    <div class="col-lg-6">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Generate codes</h2>
+            </header>
+            <div class="card-body">
+                <form action="/admin/premium/generate" method="POST">
+                    <div class="form-row">
+                        <div class="form-group col-sm-4">
+                            <label for="gen-duration">Duration</label>
+                            <input id="gen-duration" class="form-control" name="duration" type="text" value="0"
+                                placeholder="0 = permanent">
+                            <small class="form-text text-muted">0 = permanent, or 30d, 1w, 12h</small>
+                        </div>
+                        <div class="form-group col-sm-3">
+                            <label for="gen-count">How many</label>
+                            <input id="gen-count" class="form-control" name="count" type="number" min="1"
+                                max="{{.MaxCodesPerGenerate}}" value="1">
+                        </div>
+                        <div class="form-group col-sm-5">
+                            <label for="gen-note">Note</label>
+                            <input id="gen-note" class="form-control" name="note" type="text" required
+                                placeholder="Who it's for">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-success">Generate</button>
+                </form>
+            </div>
+        </section>
+    </div>
+    <div class="col-lg-6">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Grant a slot directly</h2>
+            </header>
+            <div class="card-body">
+                <form action="/admin/premium/grant" method="POST">
+                    <div class="form-row">
+                        <div class="form-group col-sm-5">
+                            <label for="grant-user">User ID</label>
+                            <input id="grant-user" class="form-control" name="user_id" type="text"
+                                inputmode="numeric" required placeholder="Discord user ID">
+                        </div>
+                        <div class="form-group col-sm-3">
+                            <label for="grant-duration">Duration</label>
+                            <input id="grant-duration" class="form-control" name="duration" type="text" value="0">
+                        </div>
+                        <div class="form-group col-sm-4">
+                            <label for="grant-note">Note</label>
+                            <input id="grant-note" class="form-control" name="note" type="text"
+                                placeholder="Optional">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Grant slot</button>
+                    <small class="form-text text-muted">Skips the code. The slot shows up on that user's Premium page,
+                        ready to assign to a server.</small>
+                </form>
+            </div>
+        </section>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Slots ({{len .PremiumSlots}} total, {{.AttachedCount}} on a server)</h2>
+            </header>
+            <div class="card-body">
+                {{if .PremiumSlots}}
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover mb-0">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Server</th>
+                                <th>User ID</th>
+                                <th>Note</th>
+                                <th>Code</th>
+                                <th>Time left</th>
+                                <th>Created</th>
+                                <th style="min-width: 190px;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {{range .PremiumSlots}}
+                            <tr>
+                                <td>{{.ID}}</td>
+                                <td>
+                                    {{if .GuildID}}
+                                    {{if .GuildName}}<strong>{{.GuildName}}</strong><br>{{end}}
+                                    <small class="text-muted">{{.GuildID}}</small>
+                                    {{else}}
+                                    <span class="text-muted">Not assigned</span>
+                                    {{end}}
+                                </td>
+                                <td><code>{{.UserID}}</code></td>
+                                <td>{{.Message}}<br><small class="text-muted">{{.Title}} &middot; {{.Source}} &middot; {{.Tier}}</small></td>
+                                <td>{{if .Code}}<code>{{.Code}}</code>{{else}}<span class="text-muted">&mdash;</span>{{end}}</td>
+                                <td>{{.TimeLeft}}{{if .DeletesAt}}<br><small class="text-warning">Deletes {{.DeletesAt}}</small>{{end}}</td>
+                                <td>{{.CreatedAt.Format "2006-01-02"}}</td>
+                                <td>
+                                    {{if .GuildID}}
+                                    <form action="/admin/premium/detach" method="POST" class="d-inline"
+                                        onsubmit="return confirm('Remove premium from this server? The slot goes back to the user.');">
+                                        <input type="hidden" name="slot_id" value="{{.ID}}">
+                                        <button type="submit" class="btn btn-sm btn-default">Detach</button>
+                                    </form>
+                                    {{end}}
+                                    <form action="/admin/premium/revoke" method="POST" class="d-inline"
+                                        onsubmit="return confirm('Revoke slot #{{.ID}}? It is deleted for good, along with its code.');">
+                                        <input type="hidden" name="slot_id" value="{{.ID}}">
+                                        <button type="submit" class="btn btn-sm btn-danger">Revoke</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {{end}}
+                        </tbody>
+                    </table>
+                </div>
+                {{else}}
+                <p class="mb-0">No premium slots yet.</p>
+                {{end}}
+            </div>
+        </section>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Unused codes ({{len .UnusedCodes}})</h2>
+            </header>
+            <div class="card-body">
+                {{if .UnusedCodes}}
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover mb-0">
+                        <thead>
+                            <tr>
+                                <th>Code</th>
+                                <th>Note</th>
+                                <th>Duration</th>
+                                <th>Created</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {{range .UnusedCodes}}
+                            <tr>
+                                <td><code>{{.Code}}</code></td>
+                                <td>{{.Message}}</td>
+                                <td>{{.Duration}}</td>
+                                <td>{{.CreatedAt.Format "2006-01-02"}}</td>
+                                <td>
+                                    <form action="/admin/premium/deletecode" method="POST"
+                                        onsubmit="return confirm('Delete this code?');">
+                                        <input type="hidden" name="code_id" value="{{.ID}}">
+                                        <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {{end}}
+                        </tbody>
+                    </table>
+                </div>
+                {{else}}
+                <p class="mb-0">Every code has been redeemed.</p>
+                {{end}}
+            </div>
+        </section>
+    </div>
+</div>
+
+{{template "cp_footer" .}}
+
+{{end}}

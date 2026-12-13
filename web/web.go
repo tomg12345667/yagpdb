@@ -469,3 +469,9 @@ var sideBarItems = make(map[string][]*SidebarItem)
 func AddSidebarItem(category string, sItem *SidebarItem) {
 	sideBarItems[category] = append(sideBarItems[category], sItem)
 }
+
+// AnnouncementsChannelID returns the Discord channel the control panel homepage
+// pulls its announcements from, or 0 when none is configured.
+func AnnouncementsChannelID() int64 {
+	return int64(confAnnouncementsChannel.GetInt())
+}

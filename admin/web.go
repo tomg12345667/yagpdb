@@ -28,10 +28,22 @@ var PageHTMLPanel string
 //go:embed assets/bot_admin_config.html
 var PageHTMLConfig string
 
+//go:embed assets/owner_panel_nav.html
+var PageHTMLOwnerNav string
+
+//go:embed assets/bot_admin_premium.html
+var PageHTMLPremium string
+
+//go:embed assets/bot_admin_announcements.html
+var PageHTMLAnnouncements string
+
 // InitWeb implements web.Plugin
 func (p *Plugin) InitWeb() {
+	web.AddHTMLTemplate("admin/assets/owner_panel_nav.html", PageHTMLOwnerNav)
 	web.AddHTMLTemplate("admin/assets/bot_admin_panel.html", PageHTMLPanel)
 	web.AddHTMLTemplate("admin/assets/bot_admin_config.html", PageHTMLConfig)
+	web.AddHTMLTemplate("admin/assets/bot_admin_premium.html", PageHTMLPremium)
+	web.AddHTMLTemplate("admin/assets/bot_admin_announcements.html", PageHTMLAnnouncements)
 
 	mux := goji.SubMux()
 	web.RootMux.Handle(pat.New("/admin/*"), mux)
@@ -69,6 +81,23 @@ func (p *Plugin) InitWeb() {
 	getConfigHandler := web.ControllerHandler(p.handleGetConfig, "bot_admin_config")
 	mux.Handle(pat.Get("/config"), getConfigHandler)
 	mux.Handle(pat.Post("/config/edit/:key"), web.ControllerPostHandler(p.handleEditConfig, getConfigHandler, nil))
+
+	// Premium management
+	premiumHandler := web.ControllerHandler(p.handleGetPremium, "bot_admin_premium")
+	mux.Handle(pat.Get("/premium"), premiumHandler)
+	mux.Handle(pat.Get("/premium/"), premiumHandler)
+	mux.Handle(pat.Post("/premium/generate"), web.ControllerPostHandler(p.handleGenerateCodes, premiumHandler, nil))
+	mux.Handle(pat.Post("/premium/deletecode"), web.ControllerPostHandler(p.handleDeleteCode, premiumHandler, nil))
+	mux.Handle(pat.Post("/premium/grant"), web.ControllerPostHandler(p.handleGrantSlot, premiumHandler, nil))
+	mux.Handle(pat.Post("/premium/detach"), web.ControllerPostHandler(p.handleDetachSlot, premiumHandler, nil))
+	mux.Handle(pat.Post("/premium/revoke"), web.ControllerPostHandler(p.handleRevokeSlot, premiumHandler, nil))
+
+	// Announcements shown on the dashboard homepage
+	announcementsHandler := web.ControllerHandler(p.handleGetAnnouncements, "bot_admin_announcements")
+	mux.Handle(pat.Get("/announcements"), announcementsHandler)
+	mux.Handle(pat.Get("/announcements/"), announcementsHandler)
+	mux.Handle(pat.Post("/announcements/post"), web.ControllerPostHandler(p.handlePostAnnouncement, announcementsHandler, nil))
+	mux.Handle(pat.Post("/announcements/delete"), web.ControllerPostHandler(p.handleDeleteAnnouncement, announcementsHandler, nil))
 }
 
 type Host struct {

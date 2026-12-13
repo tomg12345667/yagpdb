@@ -1,0 +1,8 @@
+{{define "owner_panel_nav"}}
+<ul class="nav nav-pills mb-4">
+    <li class="nav-item"><a class="nav-link{{if eq . "status"}} active{{end}}" href="/admin">Status</a></li>
+    <li class="nav-item"><a class="nav-link{{if eq . "premium"}} active{{end}}" href="/admin/premium">Premium</a></li>
+    <li class="nav-item"><a class="nav-link{{if eq . "announcements"}} active{{end}}" href="/admin/announcements">Announcements</a></li>
+    <li class="nav-item"><a class="nav-link{{if eq . "config"}} active{{end}}" href="/admin/config">Config</a></li>
+</ul>
+{{end}}
