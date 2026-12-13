@@ -25,6 +25,8 @@ func (p *Plugin) BotInit() {
 	eventsystem.AddHandlerAsyncLast(p, handleBanRemove, eventsystem.EventGuildBanRemove)
 	eventsystem.AddHandlerAsyncLast(p, handleMemberAdd, eventsystem.EventGuildMemberAdd)
 	eventsystem.AddHandlerAsyncLast(p, handleApprovalInteraction, eventsystem.EventInteractionCreate)
+
+	go runPeerListener()
 }
 
 func (p *Plugin) AddCommands() {
@@ -96,6 +98,14 @@ var cmdSyncBans = &commands.YAGCommand{
 		}
 
 		var joinedMsg string
+		if !cfg.HaloHandles() {
+			cfg.Handler = HandlerHalo
+			if err := SaveGuildConfig(ctx, cfg); err != nil {
+				return nil, err
+			}
+			joinedMsg = "Halo now handles ban sync in this server, instead of the Ban Sync bot.\n"
+		}
+
 		if code != "" {
 			list, err := ListByCode(ctx, code)
 			if err != nil {
@@ -110,9 +120,9 @@ var cmdSyncBans = &commands.YAGCommand{
 				return nil, err
 			}
 			if joined {
-				joinedMsg = fmt.Sprintf("✅ Joined the ban list **%s** (%d bans, %d other servers).\n", list.Name, list.Bans, list.Servers)
+				joinedMsg += fmt.Sprintf("✅ Joined the ban list **%s** (%d bans, %d other servers).\n", list.Name, list.Bans, list.Servers)
 			} else {
-				joinedMsg = fmt.Sprintf("This server is already on **%s**.\n", list.Name)
+				joinedMsg += fmt.Sprintf("This server is already on **%s**.\n", list.Name)
 			}
 
 			// First time here: ask for approvals in this channel until they pick another.
@@ -297,6 +307,11 @@ var cmdSetupBan = &commands.YAGCommand{
 			sb.WriteString("✅ Saved.\n\n")
 		}
 		sb.WriteString("**Ban Sync settings**\n")
+		if cfg.HaloHandles() {
+			sb.WriteString("• Handled by: Halo\n")
+		} else {
+			sb.WriteString("• Handled by: the Ban Sync bot (run `/syncbans` here to switch to Halo)\n")
+		}
 		sb.WriteString("• List bans: " + modeLabel(cfg.Mode) + "\n")
 		sb.WriteString("• Applies to: " + scopeLabel(cfg.Scope) + "\n")
 		if cfg.ApprovalChannel != 0 {
@@ -306,6 +321,13 @@ var cmdSetupBan = &commands.YAGCommand{
 		}
 		sb.WriteString("• This server's bans: " + onOff(cfg.ShareBans, "shared to its lists", "not shared") + "\n")
 		sb.WriteString("• This server's unbans: " + onOff(cfg.ShareUnbans, "sent to the other servers", "kept local") + "\n")
+		if len(cfg.ApproverRoles) > 0 {
+			roles := make([]string, 0, len(cfg.ApproverRoles))
+			for _, r := range cfg.ApproverRoles {
+				roles = append(roles, fmt.Sprintf("<@&%d>", r))
+			}
+			sb.WriteString("• Approver roles: " + strings.Join(roles, ", ") + "\n")
+		}
 
 		if len(lists) == 0 {
 			sb.WriteString("\nNot on any ban list yet. Join one with `/syncbans <code>`.")
@@ -469,13 +491,12 @@ func handleApprovalInteraction(evt *eventsystem.EventData) (retry bool, err erro
 		}
 	}
 
-	hasPerms, err := bot.AdminOrPermMS(ic.GuildID, ic.ChannelID, dstate.MemberStateFromMember(ic.Member), discordgo.PermissionBanMembers)
-	if err != nil || !hasPerms {
-		reply("You need the **Ban Members** permission to decide ban sync requests.")
+	ctx := evt.Context()
+	if !canDecide(ctx, ic) {
+		reply("You need the **Ban Members** permission, or an approver role, to decide ban sync requests.")
 		return false, nil
 	}
 
-	ctx := evt.Context()
 	kind := pendingBan
 	if action == actionUnban || action == actionKeep {
 		kind = pendingUnban
@@ -562,4 +583,20 @@ func closeApproval(ic *discordgo.InteractionCreate, status string, color int) {
 	if err != nil {
 		logger.WithError(err).Warn("ban sync: failed updating approval message")
 	}
+}
+
+// canDecide: Ban Members (or admin), or one of the server's approver roles.
+func canDecide(ctx context.Context, ic *discordgo.InteractionCreate) bool {
+	if cfg, err := GetGuildConfig(ctx, ic.GuildID); err == nil {
+		for _, role := range ic.Member.Roles {
+			for _, allowed := range cfg.ApproverRoles {
+				if role == allowed {
+					return true
+				}
+			}
+		}
+	}
+
+	ok, err := bot.AdminOrPermMS(ic.GuildID, ic.ChannelID, dstate.MemberStateFromMember(ic.Member), discordgo.PermissionBanMembers)
+	return err == nil && ok
 }

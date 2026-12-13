@@ -133,7 +133,8 @@
                 <ul class="list-unstyled mb-0">
                     {{range .Servers}}
                     <li class="d-flex justify-content-between align-items-center mb-2">
-                        <span>{{if .Name}}<strong>{{.Name}}</strong><br>{{end}}<small class="text-muted">{{.ID}}</small></span>
+                        <span>{{if .Name}}<strong>{{.Name}}</strong><br>{{end}}<small class="text-muted">{{.ID}} &middot;
+                                {{if .ViaLite}}Ban Sync bot{{else}}Halo{{end}}</small></span>
                         <form action="/admin/bansync/removeserver?list={{$list.ID}}" method="POST"
                             onsubmit="return confirm('Remove this server from {{$list.Name}}?');">
                             <input type="hidden" name="list_id" value="{{$list.ID}}">

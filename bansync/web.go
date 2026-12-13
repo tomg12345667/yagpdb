@@ -87,6 +87,7 @@ func handleGetDashboard(w http.ResponseWriter, r *http.Request) (web.TemplateDat
 	tmpl["BanSyncPending"] = pending
 	tmpl["ModeAuto"] = ModeAuto
 	tmpl["ScopeAll"] = ScopeAll
+	tmpl["HandlerLite"] = HandlerLite
 	return tmpl, nil
 }
 
@@ -94,18 +95,32 @@ func handleSaveSettings(w http.ResponseWriter, r *http.Request) (web.TemplateDat
 	ctx := r.Context()
 	g, tmpl := web.GetBaseCPContextData(ctx)
 
-	cfg := &GuildConfig{
-		GuildID:         g.ID,
-		Mode:            r.FormValue("Mode"),
-		Scope:           r.FormValue("Scope"),
-		ApprovalChannel: formID(r, "ApprovalChannel"),
-		ShareBans:       r.FormValue("ShareBans") != "",
-		ShareUnbans:     r.FormValue("ShareUnbans") != "",
+	cfg, err := GetGuildConfig(ctx, g.ID)
+	if err != nil {
+		return tmpl, err
 	}
+	cfg.Mode = r.FormValue("Mode")
+	cfg.Scope = r.FormValue("Scope")
+	cfg.ApprovalChannel = formID(r, "ApprovalChannel")
+	cfg.ShareBans = r.FormValue("ShareBans") != ""
+	cfg.ShareUnbans = r.FormValue("ShareUnbans") != ""
+	cfg.Handler = r.FormValue("Handler")
 
 	if cfg.ApprovalChannel != 0 && g.GetChannel(cfg.ApprovalChannel) == nil {
 		return tmpl.AddAlerts(web.ErrorAlert("That approval channel isn't in this server.")), nil
 	}
+
+	if err := r.ParseForm(); err != nil {
+		return tmpl, err
+	}
+	roles := make([]int64, 0)
+	for _, v := range r.Form["ApproverRoles"] {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err == nil && g.GetRole(id) != nil {
+			roles = append(roles, id)
+		}
+	}
+	cfg.ApproverRoles = roles
 
 	if err := SaveGuildConfig(ctx, cfg); err != nil {
 		return tmpl, err

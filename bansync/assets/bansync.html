@@ -17,6 +17,16 @@
                     lists, Halo handles them here using these settings.</p>
                 <form method="post" action="/manage/{{.ActiveGuild.ID}}/bansync">
                     <div class="form-group">
+                        <label for="bansync-handler">Which bot handles ban sync here</label>
+                        <select id="bansync-handler" name="Handler" class="form-control">
+                            <option value="halo" {{if ne .BanSync.Handler .HandlerLite}}selected{{end}}>Halo</option>
+                            <option value="lite" {{if eq .BanSync.Handler .HandlerLite}}selected{{end}}>The Ban Sync bot (the lightweight one)</option>
+                        </select>
+                        <p class="help-block">Both use the same lists. Only the one picked here acts in this server, so
+                            nothing happens twice if both are in it.</p>
+                    </div>
+
+                    <div class="form-group">
                         <label for="bansync-mode">When a list ban comes in</label>
                         <select id="bansync-mode" name="Mode" class="form-control">
                             <option value="approval" {{if ne .BanSync.Mode .ModeAuto}}selected{{end}}>Request approval: post it with Ban and Ignore buttons</option>
@@ -38,6 +48,14 @@
                             {{textOnlyChannelOptions .ActiveGuild.Channels .BanSync.ApprovalChannel true "None"}}
                         </select>
                         <p class="help-block">Where approval requests and sync results are posted.</p>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Approver roles</label><br>
+                        <select class="multiselect" name="ApproverRoles" data-plugin-multiselect multiple="multiple">
+                            {{roleOptionsMulti .ActiveGuild.Roles nil .BanSync.ApproverRoles}}
+                        </select>
+                        <p class="help-block">Besides members with Ban Members, these roles can press the approval buttons.</p>
                     </div>
                     <hr />
 

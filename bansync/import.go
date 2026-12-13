@@ -137,7 +137,7 @@ func shareImported(ctx context.Context, list *List, entries []*Entry, sourceGuil
 		}
 
 		cfg, err := GetGuildConfig(ctx, g)
-		if err != nil {
+		if err != nil || !cfg.HaloHandles() {
 			continue
 		}
 
@@ -150,17 +150,10 @@ func shareImported(ctx context.Context, list *List, entries []*Entry, sourceGuil
 			continue
 		}
 
-		if cfg.ApprovalChannel == 0 {
-			continue
-		}
-
-		msg := fmt.Sprintf("📥 **Ban Sync:** %s added %d bans to **%s**. Run `/syncbans` to review them (%d at a time).",
-			guildName(sourceGuild), len(entries), list.Name, maxApprovalsPerSync)
-		_, _ = common.BotSession.ChannelMessageSendComplex(cfg.ApprovalChannel, &discordgo.MessageSend{
-			Content:         msg,
-			AllowedMentions: discordgo.AllowedMentions{},
-		})
+		postImportSummary(cfg, sourceGuild, len(entries), list)
 	}
+
+	notifyPeers(ctx, PeerEvent{Op: peerOpImport, ListID: list.ID, SourceGuild: sourceGuild, Count: len(entries)})
 }
 
 // RunImportAndReport runs an import in the background and posts the result in

@@ -89,6 +89,13 @@ CREATE TABLE IF NOT EXISTS bansync_pending (
 	created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
 	PRIMARY KEY (guild_id, user_id, kind)
 );
+`, `
+-- Which bot acts for a server: Halo, or the standalone Ban Sync bot.
+ALTER TABLE bansync_guild_configs ADD COLUMN IF NOT EXISTS handler TEXT NOT NULL DEFAULT 'halo';
+`, `
+ALTER TABLE bansync_guild_configs ADD COLUMN IF NOT EXISTS approver_roles BIGINT[] NOT NULL DEFAULT '{}';
+`, `
+ALTER TABLE bansync_entries ADD COLUMN IF NOT EXISTS moderator TEXT NOT NULL DEFAULT '';
 `}
 
 const (
@@ -100,6 +107,11 @@ const (
 
 	pendingBan   = "ban"
 	pendingUnban = "unban"
+
+	// HandlerHalo and HandlerLite say which bot acts for a server. The
+	// standalone Ban Sync bot uses the same tables and writes "lite".
+	HandlerHalo = "halo"
+	HandlerLite = "lite"
 )
 
 type List struct {
@@ -120,6 +132,7 @@ type Entry struct {
 	Reason        string
 	SourceGuildID int64
 	CreatedAt     time.Time
+	Moderator     string // who banned them, when known
 }
 
 type GuildConfig struct {
@@ -129,10 +142,13 @@ type GuildConfig struct {
 	ApprovalChannel int64
 	ShareBans       bool
 	ShareUnbans     bool
+	Handler         string
+	ApproverRoles   []int64
 }
 
 func defaultGuildConfig(guildID int64) *GuildConfig {
-	return &GuildConfig{GuildID: guildID, Mode: ModeApproval, Scope: ScopeMembers, ShareBans: true, ShareUnbans: true}
+	return &GuildConfig{GuildID: guildID, Mode: ModeApproval, Scope: ScopeMembers, ShareBans: true, ShareUnbans: true,
+		Handler: HandlerHalo, ApproverRoles: []int64{}}
 }
 
 func (c *GuildConfig) Normalize() {
@@ -142,20 +158,34 @@ func (c *GuildConfig) Normalize() {
 	if c.Scope != ScopeAll {
 		c.Scope = ScopeMembers
 	}
+	if c.Handler != HandlerLite {
+		c.Handler = HandlerHalo
+	}
+	if c.ApproverRoles == nil {
+		c.ApproverRoles = []int64{}
+	}
+}
+
+// HaloHandles reports whether Halo, rather than the Ban Sync bot, acts for this server.
+func (c *GuildConfig) HaloHandles() bool {
+	return c.Handler != HandlerLite
 }
 
 // ---- guild config ----
 
 func GetGuildConfig(ctx context.Context, guildID int64) (*GuildConfig, error) {
 	c := defaultGuildConfig(guildID)
-	err := common.PQ.QueryRowContext(ctx, `SELECT mode, scope, approval_channel, share_bans, share_unbans
-FROM bansync_guild_configs WHERE guild_id = $1`, guildID).Scan(&c.Mode, &c.Scope, &c.ApprovalChannel, &c.ShareBans, &c.ShareUnbans)
+	var roles pq.Int64Array
+	err := common.PQ.QueryRowContext(ctx, `SELECT mode, scope, approval_channel, share_bans, share_unbans, handler, approver_roles
+FROM bansync_guild_configs WHERE guild_id = $1`, guildID).Scan(&c.Mode, &c.Scope, &c.ApprovalChannel, &c.ShareBans, &c.ShareUnbans,
+		&c.Handler, &roles)
 	if err == sql.ErrNoRows {
 		return c, nil
 	}
 	if err != nil {
 		return nil, errors.WithMessage(err, "load ban sync config")
 	}
+	c.ApproverRoles = []int64(roles)
 	c.Normalize()
 	return c, nil
 }
@@ -163,12 +193,13 @@ FROM bansync_guild_configs WHERE guild_id = $1`, guildID).Scan(&c.Mode, &c.Scope
 func SaveGuildConfig(ctx context.Context, c *GuildConfig) error {
 	c.Normalize()
 	_, err := common.PQ.ExecContext(ctx, `INSERT INTO bansync_guild_configs
-	(guild_id, mode, scope, approval_channel, share_bans, share_unbans, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, now())
+	(guild_id, mode, scope, approval_channel, share_bans, share_unbans, handler, approver_roles, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 ON CONFLICT (guild_id) DO UPDATE SET mode = EXCLUDED.mode, scope = EXCLUDED.scope,
 	approval_channel = EXCLUDED.approval_channel, share_bans = EXCLUDED.share_bans,
-	share_unbans = EXCLUDED.share_unbans, updated_at = now()`,
-		c.GuildID, c.Mode, c.Scope, c.ApprovalChannel, c.ShareBans, c.ShareUnbans)
+	share_unbans = EXCLUDED.share_unbans, handler = EXCLUDED.handler,
+	approver_roles = EXCLUDED.approver_roles, updated_at = now()`,
+		c.GuildID, c.Mode, c.Scope, c.ApprovalChannel, c.ShareBans, c.ShareUnbans, c.Handler, pq.Int64Array(c.ApproverRoles))
 	return errors.WithMessage(err, "save ban sync config")
 }
 
@@ -294,7 +325,7 @@ func scanEntries(rows *sql.Rows, err error) ([]*Entry, error) {
 	entries := make([]*Entry, 0)
 	for rows.Next() {
 		e := &Entry{}
-		if err := rows.Scan(&e.ListID, &e.UserID, &e.Reason, &e.SourceGuildID, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ListID, &e.UserID, &e.Reason, &e.SourceGuildID, &e.CreatedAt, &e.Moderator); err != nil {
 			return nil, errors.WithMessage(err, "scan ban list entry")
 		}
 		entries = append(entries, e)
@@ -302,12 +333,12 @@ func scanEntries(rows *sql.Rows, err error) ([]*Entry, error) {
 	return entries, rows.Err()
 }
 
-const entryColumns = `list_id, user_id, reason, source_guild_id, created_at`
+const entryColumns = `list_id, user_id, reason, source_guild_id, created_at, moderator`
 
 // AddEntry puts a user on a list. inserted is false when they were already on it.
 func AddEntry(ctx context.Context, e *Entry) (inserted bool, err error) {
-	res, err := common.PQ.ExecContext(ctx, `INSERT INTO bansync_entries (list_id, user_id, reason, source_guild_id)
-VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, e.ListID, e.UserID, e.Reason, e.SourceGuildID)
+	res, err := common.PQ.ExecContext(ctx, `INSERT INTO bansync_entries (list_id, user_id, reason, source_guild_id, moderator)
+VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, e.ListID, e.UserID, e.Reason, e.SourceGuildID, e.Moderator)
 	if err != nil {
 		return false, errors.WithMessage(err, "add ban list entry")
 	}
@@ -341,7 +372,7 @@ WHERE list_id = $1 ORDER BY created_at DESC LIMIT $2`, listID, limit))
 // EntriesForGuild returns the entries a server should apply: everything on
 // its lists that it has not chosen to ignore, one row per user.
 func EntriesForGuild(ctx context.Context, guildID int64, limit int) ([]*Entry, error) {
-	return scanEntries(common.PQ.QueryContext(ctx, `SELECT DISTINCT ON (e.user_id) e.list_id, e.user_id, e.reason, e.source_guild_id, e.created_at
+	return scanEntries(common.PQ.QueryContext(ctx, `SELECT DISTINCT ON (e.user_id) e.list_id, e.user_id, e.reason, e.source_guild_id, e.created_at, e.moderator
 FROM bansync_entries e
 JOIN bansync_members m ON m.list_id = e.list_id AND m.guild_id = $1
 WHERE NOT EXISTS (SELECT 1 FROM bansync_ignores i WHERE i.guild_id = $1 AND i.user_id = e.user_id)
@@ -350,7 +381,7 @@ ORDER BY e.user_id, e.created_at LIMIT $2`, guildID, limit))
 
 // EntryForGuildUser finds a list entry for this user on any of the server's lists.
 func EntryForGuildUser(ctx context.Context, guildID, userID int64) (*Entry, error) {
-	entries, err := scanEntries(common.PQ.QueryContext(ctx, `SELECT e.list_id, e.user_id, e.reason, e.source_guild_id, e.created_at
+	entries, err := scanEntries(common.PQ.QueryContext(ctx, `SELECT e.list_id, e.user_id, e.reason, e.source_guild_id, e.created_at, e.moderator
 FROM bansync_entries e
 JOIN bansync_members m ON m.list_id = e.list_id AND m.guild_id = $1
 WHERE e.user_id = $2 ORDER BY e.created_at LIMIT 1`, guildID, userID))
@@ -362,7 +393,7 @@ WHERE e.user_id = $2 ORDER BY e.created_at LIMIT 1`, guildID, userID))
 
 // GuildEntriesForUser returns every entry for this user on the server's lists.
 func GuildEntriesForUser(ctx context.Context, guildID, userID int64) ([]*Entry, error) {
-	return scanEntries(common.PQ.QueryContext(ctx, `SELECT e.list_id, e.user_id, e.reason, e.source_guild_id, e.created_at
+	return scanEntries(common.PQ.QueryContext(ctx, `SELECT e.list_id, e.user_id, e.reason, e.source_guild_id, e.created_at, e.moderator
 FROM bansync_entries e
 JOIN bansync_members m ON m.list_id = e.list_id AND m.guild_id = $1
 WHERE e.user_id = $2`, guildID, userID))
@@ -448,6 +479,30 @@ func queryIDs(ctx context.Context, query string, args ...any) ([]int64, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// GuildHandlers maps server IDs to the bot that handles them; servers without
+// saved settings are Halo's.
+func GuildHandlers(ctx context.Context, ids []int64) map[int64]string {
+	handlers := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return handlers
+	}
+
+	rows, err := common.PQ.QueryContext(ctx, `SELECT guild_id, handler FROM bansync_guild_configs WHERE guild_id = ANY($1)`, pq.Array(ids))
+	if err != nil {
+		return handlers
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id int64
+		var h string
+		if rows.Scan(&id, &h) == nil {
+			handlers[id] = h
+		}
+	}
+	return handlers
 }
 
 // GuildNames maps server IDs to the names the bot last saw.

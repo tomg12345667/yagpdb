@@ -25,7 +25,8 @@ const (
 )
 
 func isSyncReason(reason string) bool {
-	return strings.HasPrefix(reason, syncReasonPrefix)
+	// "[BanSync]" is what the standalone Ban Sync bot tags its bans with.
+	return strings.HasPrefix(reason, syncReasonPrefix) || strings.HasPrefix(reason, "[BanSync]")
 }
 
 // Softbans are a ban and an instant unban to clear messages; they aren't
@@ -106,6 +107,11 @@ func HandleLocalBan(ctx context.Context, guildID int64, user *discordgo.User) er
 		return nil
 	}
 
+	cfg, err := GetGuildConfig(ctx, guildID)
+	if err != nil || !cfg.HaloHandles() {
+		return err // the Ban Sync bot handles this server
+	}
+
 	lists, err := GuildLists(ctx, guildID)
 	if err != nil || len(lists) == 0 {
 		return err
@@ -114,9 +120,8 @@ func HandleLocalBan(ctx context.Context, guildID int64, user *discordgo.User) er
 	// They chose to ban this person themselves, so an earlier "ignore" no longer applies.
 	_ = UnignoreUser(ctx, guildID, user.ID)
 
-	cfg, err := GetGuildConfig(ctx, guildID)
-	if err != nil || !cfg.ShareBans {
-		return err
+	if !cfg.ShareBans {
+		return nil
 	}
 
 	ban, err := currentBan(guildID, user.ID)
@@ -153,15 +158,15 @@ func HandleLocalUnban(ctx context.Context, guildID int64, user *discordgo.User) 
 		return nil
 	}
 
+	cfg, err := GetGuildConfig(ctx, guildID)
+	if err != nil || !cfg.HaloHandles() {
+		return err
+	}
+
 	_, _ = takePending(ctx, guildID, user.ID, pendingBan)
 
 	entries, err := GuildEntriesForUser(ctx, guildID, user.ID)
 	if err != nil || len(entries) == 0 {
-		return err
-	}
-
-	cfg, err := GetGuildConfig(ctx, guildID)
-	if err != nil {
 		return err
 	}
 
@@ -210,8 +215,14 @@ func HandleMemberJoin(ctx context.Context, guildID int64, user *discordgo.User) 
 // ---- outgoing ----
 
 // PropagateBan applies a new list entry to every server on the list except
-// the one it came from.
+// the one it came from: Halo's servers directly, the Ban Sync bot's through
+// a notification.
 func PropagateBan(ctx context.Context, list *List, entry *Entry, exceptGuild int64) {
+	propagateBanLocal(ctx, list, entry, exceptGuild)
+	notifyPeers(ctx, PeerEvent{Op: peerOpBan, ListID: list.ID, UserID: entry.UserID, SourceGuild: exceptGuild})
+}
+
+func propagateBanLocal(ctx context.Context, list *List, entry *Entry, exceptGuild int64) {
 	guilds, err := ListGuilds(ctx, list.ID)
 	if err != nil {
 		logger.WithError(err).Error("ban sync: failed loading list servers")
@@ -248,7 +259,7 @@ func ApplyBan(ctx context.Context, guildID int64, list *List, entry *Entry, know
 	}
 
 	cfg, err := GetGuildConfig(ctx, guildID)
-	if err != nil {
+	if err != nil || !cfg.HaloHandles() {
 		return applySkipped, err
 	}
 
@@ -279,7 +290,11 @@ func ApplyBan(ctx context.Context, guildID int64, list *List, entry *Entry, know
 		return applySkipped, err
 	}
 
-	if err := postApproval(ctx, guildID, cfg.ApprovalChannel, pendingBan, list, entry.UserID, entry.Reason, entrySource(entry)); err != nil {
+	source := entrySource(entry)
+	if entry.Moderator != "" {
+		source += " (by " + entry.Moderator + ")"
+	}
+	if err := postApproval(ctx, guildID, cfg.ApprovalChannel, pendingBan, list, entry.UserID, entry.Reason, source); err != nil {
 		_, _ = takePending(ctx, guildID, entry.UserID, pendingBan)
 		return applySkipped, err
 	}
@@ -290,6 +305,11 @@ func ApplyBan(ctx context.Context, guildID int64, list *List, entry *Entry, know
 // list. Bans a server made itself are left alone, as are servers where the
 // user is still on another of their lists.
 func PropagateUnban(ctx context.Context, list *List, userID, exceptGuild int64, why string) {
+	propagateUnbanLocal(ctx, list, userID, exceptGuild, why)
+	notifyPeers(ctx, PeerEvent{Op: peerOpUnban, ListID: list.ID, UserID: userID, SourceGuild: exceptGuild, Why: why})
+}
+
+func propagateUnbanLocal(ctx context.Context, list *List, userID, exceptGuild int64, why string) {
 	guilds, err := ListGuilds(ctx, list.ID)
 	if err != nil {
 		logger.WithError(err).Error("ban sync: failed loading list servers")
@@ -307,11 +327,16 @@ func PropagateUnban(ctx context.Context, list *List, userID, exceptGuild int64, 
 }
 
 func applyUnban(ctx context.Context, guildID int64, list *List, userID int64, why string) error {
-	_, _ = takePending(ctx, guildID, userID, pendingBan)
-
 	if bot.State.GetGuild(guildID) == nil {
 		return nil
 	}
+
+	cfg, err := GetGuildConfig(ctx, guildID)
+	if err != nil || !cfg.HaloHandles() {
+		return err
+	}
+
+	_, _ = takePending(ctx, guildID, userID, pendingBan)
 
 	if still, err := EntryForGuildUser(ctx, guildID, userID); err != nil || still != nil {
 		return err
@@ -319,11 +344,6 @@ func applyUnban(ctx context.Context, guildID int64, list *List, userID int64, wh
 
 	ban, err := currentBan(guildID, userID)
 	if err != nil || ban == nil || !isSyncReason(ban.Reason) {
-		return err
-	}
-
-	cfg, err := GetGuildConfig(ctx, guildID)
-	if err != nil {
 		return err
 	}
 

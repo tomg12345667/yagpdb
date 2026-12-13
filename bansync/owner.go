@@ -33,8 +33,9 @@ func RegisterOwnerRoutes(mux *goji.Mux) {
 }
 
 type OwnerServerRow struct {
-	ID   int64
-	Name string
+	ID      int64
+	Name    string
+	ViaLite bool // handled by the Ban Sync bot rather than Halo
 }
 
 type OwnerEntryRow struct {
@@ -99,9 +100,10 @@ func handleOwnerGet(w http.ResponseWriter, r *http.Request) (web.TemplateData, e
 	}
 	names := GuildNames(ctx, nameIDs)
 
+	handlers := GuildHandlers(ctx, guildIDs)
 	servers := make([]*OwnerServerRow, 0, len(guildIDs))
 	for _, id := range guildIDs {
-		servers = append(servers, &OwnerServerRow{ID: id, Name: names[id]})
+		servers = append(servers, &OwnerServerRow{ID: id, Name: names[id], ViaLite: handlers[id] == HandlerLite})
 	}
 	tmpl["Servers"] = servers
 
