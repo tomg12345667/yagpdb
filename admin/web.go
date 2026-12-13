@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"emperror.dev/errors"
+	"github.com/botlabs-gg/yagpdb/v2/bansync"
 	"github.com/botlabs-gg/yagpdb/v2/bot/botrest"
 	"github.com/botlabs-gg/yagpdb/v2/common"
 	"github.com/botlabs-gg/yagpdb/v2/common/config"
@@ -98,6 +99,9 @@ func (p *Plugin) InitWeb() {
 	mux.Handle(pat.Get("/announcements/"), announcementsHandler)
 	mux.Handle(pat.Post("/announcements/post"), web.ControllerPostHandler(p.handlePostAnnouncement, announcementsHandler, nil))
 	mux.Handle(pat.Post("/announcements/delete"), web.ControllerPostHandler(p.handleDeleteAnnouncement, announcementsHandler, nil))
+
+	// Ban lists shared between servers
+	bansync.RegisterOwnerRoutes(mux)
 }
 
 type Host struct {

@@ -1,0 +1,446 @@
+package bansync
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"emperror.dev/errors"
+	"github.com/botlabs-gg/yagpdb/v2/bot"
+	"github.com/botlabs-gg/yagpdb/v2/common"
+	"github.com/botlabs-gg/yagpdb/v2/lib/discordgo"
+	"github.com/mediocregopher/radix/v3"
+)
+
+const (
+	// Bans and unbans Halo makes because of a list start with this, so they're
+	// never shared back onto lists and only these get undone by synced unbans.
+	syncReasonPrefix = "[Ban Sync"
+
+	maxFullSyncEntries   = 2000
+	maxApprovalsPerSync  = 25
+	maxAuditReasonLength = 500
+)
+
+func isSyncReason(reason string) bool {
+	return strings.HasPrefix(reason, syncReasonPrefix)
+}
+
+// Softbans are a ban and an instant unban to clear messages; they aren't
+// meant to follow the user to other servers.
+func isSoftbanReason(reason string) bool {
+	return strings.HasPrefix(reason, "Softban: ") || strings.Contains(reason, ": Softban: ")
+}
+
+func syncReason(list *List, detail string) string {
+	reason := fmt.Sprintf("%s: %s] %s", syncReasonPrefix, list.Name, detail)
+	if utf8.RuneCountInString(reason) > maxAuditReasonLength {
+		reason = string([]rune(reason)[:maxAuditReasonLength-1]) + "…"
+	}
+	return reason
+}
+
+// The ban and unban events don't carry a reason, so before Halo bans or unbans
+// for a list it marks the user for a minute. The event handlers skip marked
+// users, which keeps synced actions from bouncing back onto lists.
+func markOwnAction(kind string, guildID, userID int64) {
+	common.RedisPool.Do(radix.FlatCmd(nil, "SETEX", ownActionKey(kind, guildID, userID), 60, "1"))
+}
+
+func isOwnAction(kind string, guildID, userID int64) bool {
+	var exists int
+	common.RedisPool.Do(radix.FlatCmd(&exists, "EXISTS", ownActionKey(kind, guildID, userID)))
+	return exists > 0
+}
+
+func ownActionKey(kind string, guildID, userID int64) string {
+	return fmt.Sprintf("bansync_own_%s:%d:%d", kind, guildID, userID)
+}
+
+func isNotFound(err error) bool {
+	cast, ok := err.(*discordgo.RESTError)
+	return ok && cast.Response != nil && cast.Response.StatusCode == 404
+}
+
+// currentBan returns the server's ban for this user, or nil when there is none.
+func currentBan(guildID, userID int64) (*discordgo.GuildBan, error) {
+	ban, err := common.BotSession.GuildBan(guildID, userID)
+	if err != nil {
+		if isNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return ban, nil
+}
+
+func isMember(guildID, userID int64) bool {
+	ms, err := bot.GetMember(guildID, userID)
+	return err == nil && ms != nil
+}
+
+func guildName(guildID int64) string {
+	if gs := bot.State.GetGuild(guildID); gs != nil {
+		return gs.Name
+	}
+	if name := GuildNames(context.Background(), []int64{guildID})[guildID]; name != "" {
+		return name
+	}
+	return fmt.Sprintf("server %d", guildID)
+}
+
+func entrySource(e *Entry) string {
+	if e.SourceGuildID == 0 {
+		return "the list owner"
+	}
+	return guildName(e.SourceGuildID)
+}
+
+// ---- incoming events ----
+
+// HandleLocalBan shares a ban made in a server onto that server's lists.
+func HandleLocalBan(ctx context.Context, guildID int64, user *discordgo.User) error {
+	if isOwnAction(pendingBan, guildID, user.ID) {
+		return nil
+	}
+
+	lists, err := GuildLists(ctx, guildID)
+	if err != nil || len(lists) == 0 {
+		return err
+	}
+
+	// They chose to ban this person themselves, so an earlier "ignore" no longer applies.
+	_ = UnignoreUser(ctx, guildID, user.ID)
+
+	cfg, err := GetGuildConfig(ctx, guildID)
+	if err != nil || !cfg.ShareBans {
+		return err
+	}
+
+	ban, err := currentBan(guildID, user.ID)
+	if err != nil || ban == nil {
+		return err
+	}
+	if isSyncReason(ban.Reason) || isSoftbanReason(ban.Reason) {
+		return nil
+	}
+
+	reason := strings.TrimSpace(ban.Reason)
+	if reason == "" {
+		reason = "No reason given"
+	}
+
+	for _, list := range lists {
+		entry := &Entry{ListID: list.ID, UserID: user.ID, Reason: reason, SourceGuildID: guildID}
+		inserted, err := AddEntry(ctx, entry)
+		if err != nil {
+			return err
+		}
+		if inserted {
+			PropagateBan(ctx, list, entry, guildID)
+		}
+	}
+	return nil
+}
+
+// HandleLocalUnban either shares an unban with the other servers on the
+// lists, or, when the server keeps unbans to itself, remembers to stop
+// applying this user's list bans there.
+func HandleLocalUnban(ctx context.Context, guildID int64, user *discordgo.User) error {
+	if isOwnAction(pendingUnban, guildID, user.ID) {
+		return nil
+	}
+
+	_, _ = takePending(ctx, guildID, user.ID, pendingBan)
+
+	entries, err := GuildEntriesForUser(ctx, guildID, user.ID)
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+
+	cfg, err := GetGuildConfig(ctx, guildID)
+	if err != nil {
+		return err
+	}
+
+	if !cfg.ShareUnbans {
+		return IgnoreUser(ctx, guildID, user.ID)
+	}
+
+	for _, e := range entries {
+		removed, err := RemoveEntry(ctx, e.ListID, e.UserID)
+		if err != nil {
+			return err
+		}
+		if !removed {
+			continue
+		}
+		list, err := GetList(ctx, e.ListID)
+		if err != nil || list == nil {
+			continue
+		}
+		PropagateUnban(ctx, list, user.ID, guildID, "Unbanned in "+guildName(guildID))
+	}
+	return nil
+}
+
+// HandleMemberJoin applies a list ban to someone joining a server that only
+// covers current members.
+func HandleMemberJoin(ctx context.Context, guildID int64, user *discordgo.User) error {
+	if user.Bot {
+		return nil
+	}
+
+	entry, err := EntryForGuildUser(ctx, guildID, user.ID)
+	if err != nil || entry == nil {
+		return err
+	}
+
+	list, err := GetList(ctx, entry.ListID)
+	if err != nil || list == nil {
+		return err
+	}
+
+	_, err = ApplyBan(ctx, guildID, list, entry, true)
+	return err
+}
+
+// ---- outgoing ----
+
+// PropagateBan applies a new list entry to every server on the list except
+// the one it came from.
+func PropagateBan(ctx context.Context, list *List, entry *Entry, exceptGuild int64) {
+	guilds, err := ListGuilds(ctx, list.ID)
+	if err != nil {
+		logger.WithError(err).Error("ban sync: failed loading list servers")
+		return
+	}
+
+	for _, g := range guilds {
+		if g == exceptGuild {
+			continue
+		}
+		if _, err := ApplyBan(ctx, g, list, entry, false); err != nil {
+			logger.WithError(err).WithField("guild", g).Warn("ban sync: failed applying list ban")
+		}
+	}
+}
+
+type applyResult int
+
+const (
+	applySkipped applyResult = iota
+	applyBanned
+	applyRequested
+)
+
+// ApplyBan acts on one list entry in one server according to that server's
+// settings. knownMember skips the membership lookup for someone who just joined.
+func ApplyBan(ctx context.Context, guildID int64, list *List, entry *Entry, knownMember bool) (applyResult, error) {
+	if ignored, err := IsIgnored(ctx, guildID, entry.UserID); err != nil || ignored {
+		return applySkipped, err
+	}
+
+	if bot.State.GetGuild(guildID) == nil {
+		return applySkipped, nil // bot isn't in that server any more
+	}
+
+	cfg, err := GetGuildConfig(ctx, guildID)
+	if err != nil {
+		return applySkipped, err
+	}
+
+	if cfg.Scope == ScopeMembers && !knownMember && !isMember(guildID, entry.UserID) {
+		return applySkipped, nil // handled when they join
+	}
+
+	ban, err := currentBan(guildID, entry.UserID)
+	if err != nil || ban != nil {
+		return applySkipped, err
+	}
+
+	if cfg.Mode == ModeAuto {
+		markOwnAction(pendingBan, guildID, entry.UserID)
+		reason := syncReason(list, entry.Reason+" (from "+entrySource(entry)+")")
+		if err := common.BotSession.GuildBanCreateWithReason(guildID, entry.UserID, reason, 0); err != nil {
+			return applySkipped, errors.WithMessage(err, "ban")
+		}
+		return applyBanned, nil
+	}
+
+	if cfg.ApprovalChannel == 0 {
+		return applySkipped, nil // nowhere to ask; picked up by the next sync once a channel is set
+	}
+
+	inserted, err := addPending(ctx, guildID, entry.UserID, pendingBan, list.ID)
+	if err != nil || !inserted {
+		return applySkipped, err
+	}
+
+	if err := postApproval(ctx, guildID, cfg.ApprovalChannel, pendingBan, list, entry.UserID, entry.Reason, entrySource(entry)); err != nil {
+		_, _ = takePending(ctx, guildID, entry.UserID, pendingBan)
+		return applySkipped, err
+	}
+	return applyRequested, nil
+}
+
+// PropagateUnban undoes list bans for this user in every other server on the
+// list. Bans a server made itself are left alone, as are servers where the
+// user is still on another of their lists.
+func PropagateUnban(ctx context.Context, list *List, userID, exceptGuild int64, why string) {
+	guilds, err := ListGuilds(ctx, list.ID)
+	if err != nil {
+		logger.WithError(err).Error("ban sync: failed loading list servers")
+		return
+	}
+
+	for _, g := range guilds {
+		if g == exceptGuild {
+			continue
+		}
+		if err := applyUnban(ctx, g, list, userID, why); err != nil {
+			logger.WithError(err).WithField("guild", g).Warn("ban sync: failed applying list unban")
+		}
+	}
+}
+
+func applyUnban(ctx context.Context, guildID int64, list *List, userID int64, why string) error {
+	_, _ = takePending(ctx, guildID, userID, pendingBan)
+
+	if bot.State.GetGuild(guildID) == nil {
+		return nil
+	}
+
+	if still, err := EntryForGuildUser(ctx, guildID, userID); err != nil || still != nil {
+		return err
+	}
+
+	ban, err := currentBan(guildID, userID)
+	if err != nil || ban == nil || !isSyncReason(ban.Reason) {
+		return err
+	}
+
+	cfg, err := GetGuildConfig(ctx, guildID)
+	if err != nil {
+		return err
+	}
+
+	if cfg.Mode == ModeAuto {
+		markOwnAction(pendingUnban, guildID, userID)
+		return common.BotSession.GuildBanDeleteWithReason(guildID, userID, syncReason(list, why))
+	}
+
+	if cfg.ApprovalChannel == 0 {
+		return nil
+	}
+
+	inserted, err := addPending(ctx, guildID, userID, pendingUnban, list.ID)
+	if err != nil || !inserted {
+		return err
+	}
+
+	if err := postApproval(ctx, guildID, cfg.ApprovalChannel, pendingUnban, list, userID, why, ""); err != nil {
+		_, _ = takePending(ctx, guildID, userID, pendingUnban)
+		return err
+	}
+	return nil
+}
+
+// ---- full sync ----
+
+type SyncReport struct {
+	Checked   int
+	Banned    int
+	Requested int
+	Truncated bool
+	Approvals bool
+}
+
+func (r *SyncReport) String() string {
+	msg := fmt.Sprintf("Checked %d list bans: %d banned", r.Checked, r.Banned)
+	if r.Requested > 0 {
+		msg += fmt.Sprintf(", %d sent for approval", r.Requested)
+	}
+	msg += "."
+	if r.Approvals {
+		msg += fmt.Sprintf(" Only %d approval requests are posted per sync; run it again after handling them.", maxApprovalsPerSync)
+	}
+	if r.Truncated {
+		msg += fmt.Sprintf(" Only the first %d bans were checked.", maxFullSyncEntries)
+	}
+	return msg
+}
+
+// FullSync applies every ban on a server's lists, using its settings.
+func FullSync(ctx context.Context, guildID int64) (*SyncReport, error) {
+	entries, err := EntriesForGuild(ctx, guildID, maxFullSyncEntries+1)
+	if err != nil {
+		return nil, err
+	}
+
+	report := &SyncReport{}
+	if len(entries) > maxFullSyncEntries {
+		entries = entries[:maxFullSyncEntries]
+		report.Truncated = true
+	}
+
+	lists := make(map[int64]*List)
+	for _, e := range entries {
+		list, ok := lists[e.ListID]
+		if !ok {
+			list, err = GetList(ctx, e.ListID)
+			if err != nil || list == nil {
+				continue
+			}
+			lists[e.ListID] = list
+		}
+
+		report.Checked++
+		res, err := ApplyBan(ctx, guildID, list, e, false)
+		if err != nil {
+			logger.WithError(err).WithField("guild", guildID).Warn("ban sync: full sync entry failed")
+			continue
+		}
+
+		switch res {
+		case applyBanned:
+			report.Banned++
+		case applyRequested:
+			report.Requested++
+			if report.Requested >= maxApprovalsPerSync {
+				report.Approvals = true
+				return report, nil
+			}
+		}
+	}
+
+	return report, nil
+}
+
+// RunFullSyncAndReport runs a full sync in the background and posts the
+// result in reportChannel, if one is given.
+func RunFullSyncAndReport(guildID, reportChannel int64) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+
+		report, err := FullSync(ctx, guildID)
+		if reportChannel == 0 {
+			return
+		}
+
+		msg := "🔄 **Ban Sync:** "
+		if err != nil {
+			logger.WithError(err).WithField("guild", guildID).Error("ban sync: full sync failed")
+			msg += "the sync failed, please try again later."
+		} else {
+			msg += report.String()
+		}
+		_, _ = common.BotSession.ChannelMessageSendComplex(reportChannel, &discordgo.MessageSend{
+			Content:         msg,
+			AllowedMentions: discordgo.AllowedMentions{},
+		})
+	}()
+}

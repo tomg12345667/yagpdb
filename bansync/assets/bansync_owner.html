@@ -1,0 +1,234 @@
+{{define "bansync_owner"}}
+
+{{template "cp_head" .}}
+<header class="page-header">
+    <h2>Owner panel &middot; Ban lists</h2>
+</header>
+
+{{template "owner_panel_nav" "bansync"}}
+{{template "cp_alerts" .}}
+
+<div class="row">
+    <div class="col-lg-7">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Ban lists ({{len .Lists}})</h2>
+            </header>
+            <div class="card-body">
+                {{if .Lists}}
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover mb-0">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Invite code</th>
+                                <th>Servers</th>
+                                <th>Bans</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {{range .Lists}}
+                            <tr{{if and $.List (eq $.List.ID .ID)}} class="table-active"{{end}}>
+                                <td><strong>{{.Name}}</strong>{{if .Description}}<br><small class="text-muted">{{.Description}}</small>{{end}}</td>
+                                <td><code>{{.InviteCode}}</code></td>
+                                <td>{{.Servers}}</td>
+                                <td>{{.Bans}}</td>
+                                <td><a class="btn btn-sm btn-primary" href="/admin/bansync?list={{.ID}}">Manage</a></td>
+                            </tr>
+                            {{end}}
+                        </tbody>
+                    </table>
+                </div>
+                {{else}}
+                <p class="mb-0">No ban lists yet. Create one, then share its invite code; servers join with
+                    <code>/syncbans &lt;code&gt;</code>.</p>
+                {{end}}
+            </div>
+        </section>
+    </div>
+    <div class="col-lg-5">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">New ban list</h2>
+            </header>
+            <div class="card-body">
+                <form action="/admin/bansync/create" method="POST">
+                    <div class="form-group">
+                        <label for="new-name">Name</label>
+                        <input id="new-name" class="form-control" name="name" type="text" required maxlength="100"
+                            placeholder="RingNet Network">
+                    </div>
+                    <div class="form-group">
+                        <label for="new-desc">Description</label>
+                        <input id="new-desc" class="form-control" name="description" type="text" maxlength="500"
+                            placeholder="Optional">
+                    </div>
+                    <button type="submit" class="btn btn-success">Create</button>
+                </form>
+            </div>
+        </section>
+    </div>
+</div>
+
+{{if .List}}
+{{$list := .List}}
+<div class="row">
+    <div class="col">
+        <h3 class="mb-3">{{$list.Name}}</h3>
+    </div>
+</div>
+<div class="row">
+    <div class="col-lg-6">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Invite code</h2>
+            </header>
+            <div class="card-body">
+                <p class="h3 mb-2"><code>{{$list.InviteCode}}</code></p>
+                <p class="help-block">Servers join with <code>/syncbans {{$list.InviteCode}}</code> or on their Ban Sync
+                    dashboard page.</p>
+                <form action="/admin/bansync/regencode?list={{$list.ID}}" method="POST" class="d-inline"
+                    onsubmit="return confirm('Make a new code? The old one stops working; servers already on the list stay.');">
+                    <input type="hidden" name="list_id" value="{{$list.ID}}">
+                    <button type="submit" class="btn btn-sm btn-default">New code</button>
+                </form>
+            </div>
+        </section>
+
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Details</h2>
+            </header>
+            <div class="card-body">
+                <form action="/admin/bansync/update?list={{$list.ID}}" method="POST">
+                    <input type="hidden" name="list_id" value="{{$list.ID}}">
+                    <div class="form-group">
+                        <label for="edit-name">Name</label>
+                        <input id="edit-name" class="form-control" name="name" type="text" required maxlength="100"
+                            value="{{$list.Name}}">
+                    </div>
+                    <div class="form-group">
+                        <label for="edit-desc">Description</label>
+                        <input id="edit-desc" class="form-control" name="description" type="text" maxlength="500"
+                            value="{{$list.Description}}">
+                    </div>
+                    <button type="submit" class="btn btn-primary">Save</button>
+                </form>
+                <hr />
+                <form action="/admin/bansync/delete" method="POST"
+                    onsubmit="return confirm('Delete {{$list.Name}}? Servers leave it and its ban entries are removed. Bans already applied stay in place.');">
+                    <input type="hidden" name="list_id" value="{{$list.ID}}">
+                    <button type="submit" class="btn btn-sm btn-danger">Delete list</button>
+                </form>
+            </div>
+        </section>
+
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Servers ({{len .Servers}})</h2>
+            </header>
+            <div class="card-body">
+                {{if .Servers}}
+                <ul class="list-unstyled mb-0">
+                    {{range .Servers}}
+                    <li class="d-flex justify-content-between align-items-center mb-2">
+                        <span>{{if .Name}}<strong>{{.Name}}</strong><br>{{end}}<small class="text-muted">{{.ID}}</small></span>
+                        <form action="/admin/bansync/removeserver?list={{$list.ID}}" method="POST"
+                            onsubmit="return confirm('Remove this server from {{$list.Name}}?');">
+                            <input type="hidden" name="list_id" value="{{$list.ID}}">
+                            <input type="hidden" name="guild_id" value="{{.ID}}">
+                            <button type="submit" class="btn btn-sm btn-default">Remove</button>
+                        </form>
+                    </li>
+                    {{end}}
+                </ul>
+                {{else}}
+                <p class="mb-0">No servers have joined yet.</p>
+                {{end}}
+            </div>
+        </section>
+    </div>
+
+    <div class="col-lg-6">
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Add a ban</h2>
+            </header>
+            <div class="card-body">
+                <form action="/admin/bansync/addban?list={{$list.ID}}" method="POST">
+                    <input type="hidden" name="list_id" value="{{$list.ID}}">
+                    <div class="form-row">
+                        <div class="form-group col-sm-5">
+                            <label for="ban-user">User ID</label>
+                            <input id="ban-user" class="form-control" name="user_id" type="text" inputmode="numeric"
+                                required placeholder="Discord user ID">
+                        </div>
+                        <div class="form-group col-sm-7">
+                            <label for="ban-reason">Reason</label>
+                            <input id="ban-reason" class="form-control" name="reason" type="text" maxlength="400"
+                                placeholder="Optional">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-danger">Add to list</button>
+                    <small class="form-text text-muted">Every server on the list applies it with its own settings.</small>
+                </form>
+            </div>
+        </section>
+
+        <section class="card mb-4">
+            <header class="card-header">
+                <h2 class="card-title">Bans ({{$list.Bans}}){{if gt $list.Bans .EntriesShown}} &middot; newest {{.EntriesShown}}{{end}}</h2>
+            </header>
+            <div class="card-body">
+                {{if .Entries}}
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover mb-0">
+                        <thead>
+                            <tr>
+                                <th>User ID</th>
+                                <th>Reason</th>
+                                <th>From</th>
+                                <th>Added</th>
+                                <th style="min-width: 150px;"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {{range .Entries}}
+                            <tr>
+                                <td><code>{{.UserID}}</code></td>
+                                <td>{{.Reason}}</td>
+                                <td>{{.Source}}</td>
+                                <td>{{.CreatedAt.Format "2006-01-02"}}</td>
+                                <td>
+                                    <form action="/admin/bansync/removeban?list={{$list.ID}}" method="POST" class="d-inline"
+                                        onsubmit="return confirm('Remove from the list and unban them in servers that banned them through it?');">
+                                        <input type="hidden" name="list_id" value="{{$list.ID}}">
+                                        <input type="hidden" name="user_id" value="{{.UserID}}">
+                                        <input type="hidden" name="unban" value="1">
+                                        <button type="submit" class="btn btn-sm btn-success">Unban</button>
+                                    </form>
+                                    <form action="/admin/bansync/removeban?list={{$list.ID}}" method="POST" class="d-inline"
+                                        onsubmit="return confirm('Remove from the list but leave existing bans in place?');">
+                                        <input type="hidden" name="list_id" value="{{$list.ID}}">
+                                        <input type="hidden" name="user_id" value="{{.UserID}}">
+                                        <button type="submit" class="btn btn-sm btn-default">Remove</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {{end}}
+                        </tbody>
+                    </table>
+                </div>
+                {{else}}
+                <p class="mb-0">No bans on this list yet.</p>
+                {{end}}
+            </div>
+        </section>
+    </div>
+</div>
+{{end}}
+
+{{template "cp_footer" .}}
+
+{{end}}

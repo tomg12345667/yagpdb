@@ -1,0 +1,145 @@
+{{define "cp_bansync"}}
+{{template "cp_head" .}}
+<header class="page-header">
+    <h2>Ban Sync</h2>
+</header>
+
+{{template "cp_alerts" .}}
+
+<div class="row">
+    <div class="col-lg-7">
+        <section class="card">
+            <header class="card-header">
+                <h2 class="card-title">Settings</h2>
+            </header>
+            <div class="card-body">
+                <p>Ban lists share bans between servers. When someone is banned in another server on one of your
+                    lists, Halo handles them here using these settings.</p>
+                <form method="post" action="/manage/{{.ActiveGuild.ID}}/bansync">
+                    <div class="form-group">
+                        <label for="bansync-mode">When a list ban comes in</label>
+                        <select id="bansync-mode" name="Mode" class="form-control">
+                            <option value="approval" {{if ne .BanSync.Mode .ModeAuto}}selected{{end}}>Request approval: post it with Ban and Ignore buttons</option>
+                            <option value="auto" {{if eq .BanSync.Mode .ModeAuto}}selected{{end}}>Auto ban</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="bansync-scope">Apply list bans to</label>
+                        <select id="bansync-scope" name="Scope" class="form-control">
+                            <option value="members" {{if ne .BanSync.Scope .ScopeAll}}selected{{end}}>Only current members (others are caught if they join)</option>
+                            <option value="all" {{if eq .BanSync.Scope .ScopeAll}}selected{{end}}>Everyone on the list, even if they've never joined</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="bansync-channel">Approval channel</label>
+                        <select id="bansync-channel" name="ApprovalChannel" class="form-control">
+                            {{textOnlyChannelOptions .ActiveGuild.Channels .BanSync.ApprovalChannel true "None"}}
+                        </select>
+                        <p class="help-block">Where approval requests and sync results are posted.</p>
+                    </div>
+                    <hr />
+
+                    {{checkbox "ShareBans" "bansync-share-bans" "Share this server's bans to its lists" .BanSync.ShareBans}}
+                    <p class="help-block">Any ban here (from Halo, Discord's ban button or another bot) is added to every
+                        list this server is on. Turn off to only receive bans.</p>
+                    <hr />
+
+                    {{checkbox "ShareUnbans" "bansync-share-unbans" "Send this server's unbans to the other servers" .BanSync.ShareUnbans}}
+                    <p class="help-block">On: unbanning someone here takes them off the lists, and the other servers undo their
+                        list bans (with their own auto or approval setting). Off: they stay banned elsewhere, and Halo stops
+                        applying their list ban here.</p>
+
+                    <button type="submit" class="btn btn-primary btn-block mt-3">Save</button>
+                </form>
+            </div>
+        </section>
+    </div>
+
+    <div class="col-lg-5">
+        <section class="card">
+            <header class="card-header">
+                <h2 class="card-title">Ban lists</h2>
+            </header>
+            <div class="card-body">
+                {{if .BanSyncLists}}
+                <ul class="list-unstyled">
+                    {{range .BanSyncLists}}
+                    <li class="d-flex justify-content-between align-items-center mb-2">
+                        <span><strong>{{.Name}}</strong><br><small class="text-muted">{{.Bans}} bans &middot; {{.Servers}} servers</small></span>
+                        <form method="post" action="/manage/{{$.ActiveGuild.ID}}/bansync/leave"
+                            onsubmit="return confirm('Leave {{.Name}}? Bans it already applied here stay in place.');">
+                            <input type="hidden" name="list_id" value="{{.ID}}">
+                            <button type="submit" class="btn btn-sm btn-danger">Leave</button>
+                        </form>
+                    </li>
+                    {{end}}
+                </ul>
+                {{else}}
+                <p>This server isn't on any ban list yet.</p>
+                {{end}}
+                <hr />
+                <form method="post" action="/manage/{{.ActiveGuild.ID}}/bansync/join">
+                    <label for="bansync-code">Join a list with an invite code</label>
+                    <div class="input-group">
+                        <input id="bansync-code" type="text" name="code" class="form-control" placeholder="XXXX-XXXX-XXXX"
+                            autocomplete="off">
+                        <div class="input-group-append">
+                            <button type="submit" class="btn btn-success">Join</button>
+                        </div>
+                    </div>
+                </form>
+                {{if .BanSyncLists}}
+                <hr />
+                <form method="post" action="/manage/{{.ActiveGuild.ID}}/bansync/sync">
+                    <button type="submit" class="btn btn-default btn-block">Sync now</button>
+                    <p class="help-block mt-1 mb-0">Re-applies every ban on your lists with your current settings.
+                        {{if .BanSyncPending}}{{.BanSyncPending}} approval request{{if ne .BanSyncPending 1}}s are{{else}} is{{end}} waiting.{{end}}</p>
+                </form>
+                {{end}}
+            </div>
+        </section>
+
+        {{if .BanSyncIgnored}}
+        <section class="card mt-3">
+            <header class="card-header">
+                <h2 class="card-title">Ignored users</h2>
+            </header>
+            <div class="card-body">
+                <p class="help-block">List bans for these users aren't applied here. Remove one to apply it again on the next
+                    sync.</p>
+                <ul class="list-unstyled mb-0">
+                    {{range .BanSyncIgnored}}
+                    <li class="d-flex justify-content-between align-items-center mb-1">
+                        <code>{{.}}</code>
+                        <form method="post" action="/manage/{{$.ActiveGuild.ID}}/bansync/unignore">
+                            <input type="hidden" name="user_id" value="{{.}}">
+                            <button type="submit" class="btn btn-xs btn-default">Remove</button>
+                        </form>
+                    </li>
+                    {{end}}
+                </ul>
+            </div>
+        </section>
+        {{end}}
+    </div>
+</div>
+
+<div class="row mt-3">
+    <div class="col">
+        <section class="card">
+            <div class="card-body">
+                <p class="mb-0"><strong>Commands</strong> (need Manage Server):
+                    <code>/syncbans &lt;code&gt;</code> joins a list and applies its bans,
+                    <code>/syncbans</code> re-syncs,
+                    <code>/setupban</code> shows or changes these settings
+                    (<code>mode</code>, <code>who</code>, <code>channel</code>, <code>unbans</code>, <code>share</code>).
+                    Text versions work too, like <code>-setupban -mode auto -who all</code>.</p>
+            </div>
+        </section>
+    </div>
+</div>
+
+{{template "cp_footer" .}}
+{{end}}
