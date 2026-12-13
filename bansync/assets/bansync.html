@@ -94,9 +94,17 @@
                 <hr />
                 <form method="post" action="/manage/{{.ActiveGuild.ID}}/bansync/sync">
                     <button type="submit" class="btn btn-default btn-block">Sync now</button>
-                    <p class="help-block mt-1 mb-0">Re-applies every ban on your lists with your current settings.
+                    <p class="help-block mt-1">Re-applies every ban on your lists with your current settings.
                         {{if .BanSyncPending}}{{.BanSyncPending}} approval request{{if ne .BanSyncPending 1}}s are{{else}} is{{end}} waiting.{{end}}</p>
                 </form>
+                {{if .BanSync.ShareBans}}
+                <form method="post" action="/manage/{{.ActiveGuild.ID}}/bansync/import"
+                    onsubmit="return confirm('Upload all of this server\'s current bans to your lists? Other servers will see them.');">
+                    <button type="submit" class="btn btn-default btn-block">Import current bans</button>
+                    <p class="help-block mt-1 mb-0">Uploads the bans this server already has. Only new ones are added if
+                        you run it again.</p>
+                </form>
+                {{end}}
                 {{end}}
             </div>
         </section>
@@ -133,6 +141,7 @@
                 <p class="mb-0"><strong>Commands</strong> (need Manage Server):
                     <code>/syncbans &lt;code&gt;</code> joins a list and applies its bans,
                     <code>/syncbans</code> re-syncs,
+                    <code>/synccurrentbans</code> uploads this server's existing bans,
                     <code>/setupban</code> shows or changes these settings
                     (<code>mode</code>, <code>who</code>, <code>channel</code>, <code>unbans</code>, <code>share</code>).
                     Text versions work too, like <code>-setupban -mode auto -who all</code>.</p>

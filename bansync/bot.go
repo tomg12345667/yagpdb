@@ -28,7 +28,7 @@ func (p *Plugin) BotInit() {
 }
 
 func (p *Plugin) AddCommands() {
-	commands.AddRootCommands(p, cmdSyncBans, cmdSetupBan)
+	commands.AddRootCommands(p, cmdSyncBans, cmdSyncCurrentBans, cmdSetupBan)
 }
 
 // Each handler first checks the server is on a list, so servers that don't use
@@ -137,6 +137,46 @@ var cmdSyncBans = &commands.YAGCommand{
 
 		return joinedMsg + fmt.Sprintf("🔄 Syncing bans now (%s, %s). I'll post the result here when it's done.\nSettings: `/setupban` or <%s>",
 			modeLabel(cfg.Mode), scopeLabel(cfg.Scope), dashboardLink(guildID)), nil
+	},
+}
+
+var cmdSyncCurrentBans = &commands.YAGCommand{
+	CmdCategory:         commands.CategoryModeration,
+	Name:                "SyncCurrentBans",
+	Description:         "Uploads this server's existing bans to every ban list it's on. Running it again only adds new ones.",
+	RequireDiscordPerms: []int64{discordgo.PermissionManageGuild},
+	RequireBotPerms:     [][]int64{{discordgo.PermissionAdministrator}, {discordgo.PermissionBanMembers}},
+	SlashCommandEnabled: true,
+	DefaultEnabled:      true,
+	RunFunc: func(data *dcmd.Data) (any, error) {
+		ctx := data.Context()
+		guildID := data.GuildData.GS.ID
+
+		lists, err := GuildLists(ctx, guildID)
+		if err != nil {
+			return nil, err
+		}
+		if len(lists) == 0 {
+			return "This server isn't on any ban list yet. Join one with `/syncbans <code>` first.", nil
+		}
+
+		cfg, err := GetGuildConfig(ctx, guildID)
+		if err != nil {
+			return nil, err
+		}
+		if !cfg.ShareBans {
+			return "Sharing this server's bans is turned off. Turn it on with `/setupban share:on` first.", nil
+		}
+
+		RunImportAndReport(guildID, data.ChannelID)
+
+		names := make([]string, 0, len(lists))
+		for _, l := range lists {
+			names = append(names, "**"+l.Name+"**")
+		}
+		return fmt.Sprintf("📤 Uploading this server's bans to %s. I'll post the result here when it's done.\n"+
+			"Servers on auto ban apply them right away; servers on approval get one summary and review them with `/syncbans`.",
+			strings.Join(names, ", ")), nil
 	},
 }
 

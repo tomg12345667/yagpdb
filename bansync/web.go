@@ -48,6 +48,7 @@ func (p *Plugin) InitWeb() {
 	sub.Handle(pat.Post("/join"), web.ControllerPostHandler(handleJoin, get, nil))
 	sub.Handle(pat.Post("/leave"), web.ControllerPostHandler(handleLeave, get, nil))
 	sub.Handle(pat.Post("/sync"), web.ControllerPostHandler(handleSyncNow, get, nil))
+	sub.Handle(pat.Post("/import"), web.ControllerPostHandler(handleImport, get, nil))
 	sub.Handle(pat.Post("/unignore"), web.ControllerPostHandler(handleUnignore, get, nil))
 }
 
@@ -173,6 +174,26 @@ func handleSyncNow(w http.ResponseWriter, r *http.Request) (web.TemplateData, er
 
 	RunFullSyncAndReport(g.ID, cfg.ApprovalChannel)
 	msg := "Sync started."
+	if cfg.ApprovalChannel != 0 {
+		msg += " The result will be posted in your approval channel."
+	}
+	return tmpl.AddAlerts(web.SucessAlert(msg)), nil
+}
+
+func handleImport(w http.ResponseWriter, r *http.Request) (web.TemplateData, error) {
+	ctx := r.Context()
+	g, tmpl := web.GetBaseCPContextData(ctx)
+
+	cfg, err := GetGuildConfig(ctx, g.ID)
+	if err != nil {
+		return tmpl, err
+	}
+	if !cfg.ShareBans {
+		return tmpl.AddAlerts(web.ErrorAlert("Turn on sharing this server's bans first.")), nil
+	}
+
+	RunImportAndReport(g.ID, cfg.ApprovalChannel)
+	msg := "Import started."
 	if cfg.ApprovalChannel != 0 {
 		msg += " The result will be posted in your approval channel."
 	}
