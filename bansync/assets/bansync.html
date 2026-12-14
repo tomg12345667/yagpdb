@@ -29,9 +29,12 @@
                     <div class="form-group">
                         <label for="bansync-mode">When a list ban comes in</label>
                         <select id="bansync-mode" name="Mode" class="form-control">
-                            <option value="approval" {{if ne .BanSync.Mode .ModeAuto}}selected{{end}}>Request approval: post it with Ban and Ignore buttons</option>
+                            <option value="approval" {{if eq .BanSync.Mode "approval"}}selected{{end}}>Request approval: post it with Ban and Ignore buttons</option>
                             <option value="auto" {{if eq .BanSync.Mode .ModeAuto}}selected{{end}}>Auto ban</option>
+                            <option value="alert" {{if eq .BanSync.Mode .ModeAlert}}selected{{end}}>Alert only: warn moderators about members on a list, never ban</option>
                         </select>
+                        <p class="help-block">Alert only needs no moderator permissions. It only covers current members, and
+                            this server's own bans aren't shared.</p>
                     </div>
 
                     <div class="form-group">
@@ -115,7 +118,7 @@
                     <p class="help-block mt-1">Re-applies every ban on your lists with your current settings.
                         {{if .BanSyncPending}}{{.BanSyncPending}} approval request{{if ne .BanSyncPending 1}}s are{{else}} is{{end}} waiting.{{end}}</p>
                 </form>
-                {{if .BanSync.ShareBans}}
+                {{if and .BanSync.ShareBans (ne .BanSync.Mode .ModeAlert)}}
                 <form method="post" action="/manage/{{.ActiveGuild.ID}}/bansync/import"
                     onsubmit="return confirm('Upload all of this server\'s current bans to your lists? Other servers will see them.');">
                     <button type="submit" class="btn btn-default btn-block">Import current bans</button>

@@ -101,12 +101,16 @@ ALTER TABLE bansync_entries ADD COLUMN IF NOT EXISTS moderator TEXT NOT NULL DEF
 const (
 	ModeAuto     = "auto"
 	ModeApproval = "approval"
+	// ModeAlert is for servers where the bot has no moderator permissions: it
+	// only warns the moderators when someone on a list is a member.
+	ModeAlert = "alert"
 
 	ScopeMembers = "members"
 	ScopeAll     = "all"
 
 	pendingBan   = "ban"
 	pendingUnban = "unban"
+	pendingAlert = "alert"
 
 	// HandlerHalo and HandlerLite say which bot acts for a server. The
 	// standalone Ban Sync bot uses the same tables and writes "lite".
@@ -152,7 +156,7 @@ func defaultGuildConfig(guildID int64) *GuildConfig {
 }
 
 func (c *GuildConfig) Normalize() {
-	if c.Mode != ModeAuto {
+	if c.Mode != ModeAuto && c.Mode != ModeAlert {
 		c.Mode = ModeApproval
 	}
 	if c.Scope != ScopeAll {
@@ -453,6 +457,13 @@ func takePending(ctx context.Context, guildID, userID int64, kind string) (bool,
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// takePendingMessage is takePending that also returns where its card was posted.
+func takePendingMessage(ctx context.Context, guildID, userID int64, kind string) (channelID, messageID int64, ok bool) {
+	err := common.PQ.QueryRowContext(ctx, `DELETE FROM bansync_pending WHERE guild_id = $1 AND user_id = $2 AND kind = $3
+RETURNING channel_id, message_id`, guildID, userID, kind).Scan(&channelID, &messageID)
+	return channelID, messageID, err == nil
 }
 
 func countPending(ctx context.Context, guildID int64) (int, error) {

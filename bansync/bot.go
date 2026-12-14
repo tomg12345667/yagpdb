@@ -81,7 +81,6 @@ var cmdSyncBans = &commands.YAGCommand{
 	Description:         "Joins a ban list with its invite code and applies its bans, or re-applies the bans from this server's lists when run without a code.",
 	Arguments:           []*dcmd.ArgDef{{Name: "Code", Help: "Invite code for a ban list", Type: dcmd.String}},
 	RequireDiscordPerms: []int64{discordgo.PermissionManageGuild},
-	RequireBotPerms:     [][]int64{{discordgo.PermissionAdministrator}, {discordgo.PermissionBanMembers}},
 	SlashCommandEnabled: true,
 	DefaultEnabled:      true,
 	RunFunc: func(data *dcmd.Data) (any, error) {
@@ -126,7 +125,7 @@ var cmdSyncBans = &commands.YAGCommand{
 			}
 
 			// First time here: ask for approvals in this channel until they pick another.
-			if cfg.Mode == ModeApproval && cfg.ApprovalChannel == 0 {
+			if cfg.Mode != ModeAuto && cfg.ApprovalChannel == 0 {
 				cfg.ApprovalChannel = data.ChannelID
 				if err := SaveGuildConfig(ctx, cfg); err != nil {
 					return nil, err
@@ -174,6 +173,10 @@ var cmdSyncCurrentBans = &commands.YAGCommand{
 		if err != nil {
 			return nil, err
 		}
+		if cfg.Mode == ModeAlert {
+			return "This server is in alert-only mode, where Halo has no permission to read your bans. " +
+				"Switch modes with `/setupban mode:auto` or `mode:approval` first.", nil
+		}
 		if !cfg.ShareBans {
 			return "Sharing this server's bans is turned off. Turn it on with `/setupban share:on` first.", nil
 		}
@@ -194,6 +197,7 @@ var (
 	modeChoices = []*discordgo.ApplicationCommandOptionChoice{
 		{Name: "Auto ban", Value: ModeAuto},
 		{Name: "Request approval", Value: ModeApproval},
+		{Name: "Alert only (no ban permission needed)", Value: ModeAlert},
 	}
 	scopeChoices = []*discordgo.ApplicationCommandOptionChoice{
 		{Name: "Only current members", Value: ScopeMembers},
@@ -242,8 +246,10 @@ var cmdSetupBan = &commands.YAGCommand{
 				cfg.Mode = ModeAuto
 			case ModeApproval, "approve", "request":
 				cfg.Mode = ModeApproval
+			case ModeAlert, "alerts", "warn", "notify":
+				cfg.Mode = ModeAlert
 			default:
-				problems = append(problems, "`mode` must be `auto` or `approval`")
+				problems = append(problems, "`mode` must be `auto`, `approval` or `alert`")
 			}
 			changed = true
 		}
@@ -339,8 +345,12 @@ var cmdSetupBan = &commands.YAGCommand{
 			sb.WriteString("\nLists: " + strings.Join(names, ", "))
 		}
 
-		if cfg.Mode == ModeApproval && cfg.ApprovalChannel == 0 {
-			sb.WriteString("\n\n⚠️ Approval mode needs a channel. Set one with the `channel` option.")
+		if cfg.Mode != ModeAuto && cfg.ApprovalChannel == 0 {
+			sb.WriteString("\n\n⚠️ This mode needs a channel. Set one with the `channel` option.")
+		}
+		if cfg.Mode == ModeAlert {
+			sb.WriteString("\n\nℹ️ Alert only: I never ban here. I warn your moderators when someone on a list is a member, " +
+				"and this server's own bans aren't shared.")
 		}
 
 		sb.WriteString(fmt.Sprintf("\n\nOptions: `mode`, `who`, `channel`, `unbans`, `share`. Dashboard: <%s>", dashboardLink(guildID)))
@@ -357,8 +367,11 @@ func switchStr(data *dcmd.Data, name string) string {
 }
 
 func modeLabel(mode string) string {
-	if mode == ModeAuto {
+	switch mode {
+	case ModeAuto:
 		return "auto ban"
+	case ModeAlert:
+		return "alert only"
 	}
 	return "request approval"
 }
@@ -386,6 +399,7 @@ const (
 	actionIgnore = "ignore"
 	actionUnban  = "unban"
 	actionKeep   = "keep"
+	actionDone   = "handled"
 )
 
 func approvalCustomID(action string, listID, userID int64) string {
@@ -424,7 +438,17 @@ func postApproval(ctx context.Context, guildID, channelID int64, kind string, li
 	}
 
 	var buttons []discordgo.InteractiveComponent
-	if kind == pendingBan {
+	if kind == pendingAlert {
+		embed.Title = "⚠️ A member is on a ban list"
+		embed.Color = 0xf1c40f
+		embed.Description = "Ban sync is in alert-only mode here, so nothing was done. Your moderators decide."
+		embed.Fields = append(embed.Fields,
+			&discordgo.MessageEmbedField{Name: "Banned in", Value: source, Inline: true},
+			&discordgo.MessageEmbedField{Name: "Reason", Value: truncate(reason, 1000)})
+		buttons = []discordgo.InteractiveComponent{
+			discordgo.Button{Label: "Mark handled", Style: discordgo.SecondaryButton, CustomID: approvalCustomID(actionDone, list.ID, userID)},
+		}
+	} else if kind == pendingBan {
 		embed.Title = "🔨 Ban requested by a ban list"
 		embed.Color = 0xd64848
 		embed.Fields = append(embed.Fields,
@@ -498,8 +522,11 @@ func handleApprovalInteraction(evt *eventsystem.EventData) (retry bool, err erro
 	}
 
 	kind := pendingBan
-	if action == actionUnban || action == actionKeep {
+	switch action {
+	case actionUnban, actionKeep:
 		kind = pendingUnban
+	case actionDone:
+		kind = pendingAlert
 	}
 
 	claimed, err := takePending(ctx, ic.GuildID, userID, kind)
@@ -560,6 +587,13 @@ func handleApprovalInteraction(evt *eventsystem.EventData) (retry bool, err erro
 
 	case actionKeep:
 		closeApproval(ic, fmt.Sprintf("Kept banned by %s", mod.Mention()), 0x808080)
+
+	case actionDone:
+		// Handled once means no repeat alerts for them here.
+		if err := IgnoreUser(ctx, ic.GuildID, userID); err != nil {
+			return false, err
+		}
+		closeApproval(ic, fmt.Sprintf("Handled by %s", mod.Mention()), 0x62c65f)
 	}
 
 	return false, nil
@@ -599,4 +633,25 @@ func canDecide(ctx context.Context, ic *discordgo.InteractionCreate) bool {
 
 	ok, err := bot.AdminOrPermMS(ic.GuildID, ic.ChannelID, dstate.MemberStateFromMember(ic.Member), discordgo.PermissionBanMembers)
 	return err == nil && ok
+}
+
+// closeMessage marks an earlier card as finished, for when there's no button
+// press to edit it from.
+func closeMessage(channelID, messageID int64, status string, color int) {
+	msg, err := common.BotSession.ChannelMessage(channelID, messageID)
+	if err != nil || len(msg.Embeds) == 0 {
+		return
+	}
+	embed := msg.Embeds[0]
+	embed.Color = color
+	embed.Fields = append(embed.Fields, &discordgo.MessageEmbedField{Name: "Status", Value: status})
+	_, err = common.BotSession.ChannelMessageEditComplex(&discordgo.MessageEdit{
+		ID:         messageID,
+		Channel:    channelID,
+		Embeds:     []*discordgo.MessageEmbed{embed},
+		Components: []discordgo.TopLevelComponent{},
+	})
+	if err != nil {
+		logger.WithError(err).Warn("ban sync: failed closing card")
+	}
 }

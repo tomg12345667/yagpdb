@@ -120,7 +120,7 @@ func HandleLocalBan(ctx context.Context, guildID int64, user *discordgo.User) er
 	// They chose to ban this person themselves, so an earlier "ignore" no longer applies.
 	_ = UnignoreUser(ctx, guildID, user.ID)
 
-	if !cfg.ShareBans {
+	if !cfg.ShareBans || cfg.Mode == ModeAlert {
 		return nil
 	}
 
@@ -159,7 +159,7 @@ func HandleLocalUnban(ctx context.Context, guildID int64, user *discordgo.User) 
 	}
 
 	cfg, err := GetGuildConfig(ctx, guildID)
-	if err != nil || !cfg.HaloHandles() {
+	if err != nil || !cfg.HaloHandles() || cfg.Mode == ModeAlert {
 		return err
 	}
 
@@ -245,7 +245,34 @@ const (
 	applySkipped applyResult = iota
 	applyBanned
 	applyRequested
+	applyAlerted
 )
+
+// applyAlert warns the moderators of an alert-only server that a member is on
+// a list. It never touches bans, so it works without moderator permissions.
+func applyAlert(ctx context.Context, cfg *GuildConfig, list *List, entry *Entry, knownMember bool) (applyResult, error) {
+	if cfg.ApprovalChannel == 0 {
+		return applySkipped, nil
+	}
+	if !knownMember && !isMember(cfg.GuildID, entry.UserID) {
+		return applySkipped, nil // alerted if they join
+	}
+
+	inserted, err := addPending(ctx, cfg.GuildID, entry.UserID, pendingAlert, list.ID)
+	if err != nil || !inserted {
+		return applySkipped, err
+	}
+
+	source := entrySource(entry)
+	if entry.Moderator != "" {
+		source += " (by " + entry.Moderator + ")"
+	}
+	if err := postApproval(ctx, cfg.GuildID, cfg.ApprovalChannel, pendingAlert, list, entry.UserID, entry.Reason, source); err != nil {
+		_, _ = takePending(ctx, cfg.GuildID, entry.UserID, pendingAlert)
+		return applySkipped, err
+	}
+	return applyAlerted, nil
+}
 
 // ApplyBan acts on one list entry in one server according to that server's
 // settings. knownMember skips the membership lookup for someone who just joined.
@@ -261,6 +288,10 @@ func ApplyBan(ctx context.Context, guildID int64, list *List, entry *Entry, know
 	cfg, err := GetGuildConfig(ctx, guildID)
 	if err != nil || !cfg.HaloHandles() {
 		return applySkipped, err
+	}
+
+	if cfg.Mode == ModeAlert {
+		return applyAlert(ctx, cfg, list, entry, knownMember)
 	}
 
 	if cfg.Scope == ScopeMembers && !knownMember && !isMember(guildID, entry.UserID) {
@@ -336,6 +367,13 @@ func applyUnban(ctx context.Context, guildID int64, list *List, userID int64, wh
 		return err
 	}
 
+	if cfg.Mode == ModeAlert {
+		if ch, msg, ok := takePendingMessage(ctx, guildID, userID, pendingAlert); ok && msg != 0 {
+			closeMessage(ch, msg, "Taken off the list: "+why, 0x808080)
+		}
+		return nil
+	}
+
 	_, _ = takePending(ctx, guildID, userID, pendingBan)
 
 	if still, err := EntryForGuildUser(ctx, guildID, userID); err != nil || still != nil {
@@ -374,6 +412,7 @@ type SyncReport struct {
 	Checked   int
 	Banned    int
 	Requested int
+	Alerted   int
 	Truncated bool
 	Approvals bool
 }
@@ -383,9 +422,12 @@ func (r *SyncReport) String() string {
 	if r.Requested > 0 {
 		msg += fmt.Sprintf(", %d sent for approval", r.Requested)
 	}
+	if r.Alerted > 0 {
+		msg += fmt.Sprintf(", %d current members flagged", r.Alerted)
+	}
 	msg += "."
 	if r.Approvals {
-		msg += fmt.Sprintf(" Only %d approval requests are posted per sync; run it again after handling them.", maxApprovalsPerSync)
+		msg += fmt.Sprintf(" Only %d approval requests or alerts are posted per sync; run it again after handling them.", maxApprovalsPerSync)
 	}
 	if r.Truncated {
 		msg += fmt.Sprintf(" Only the first %d bans were checked.", maxFullSyncEntries)
@@ -427,9 +469,13 @@ func FullSync(ctx context.Context, guildID int64) (*SyncReport, error) {
 		switch res {
 		case applyBanned:
 			report.Banned++
-		case applyRequested:
-			report.Requested++
-			if report.Requested >= maxApprovalsPerSync {
+		case applyRequested, applyAlerted:
+			if res == applyAlerted {
+				report.Alerted++
+			} else {
+				report.Requested++
+			}
+			if report.Requested+report.Alerted >= maxApprovalsPerSync {
 				report.Approvals = true
 				return report, nil
 			}

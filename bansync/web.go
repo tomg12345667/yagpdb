@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/botlabs-gg/yagpdb/v2/common/cplogs"
-	"github.com/botlabs-gg/yagpdb/v2/lib/discordgo"
 	"github.com/botlabs-gg/yagpdb/v2/web"
 	"goji.io"
 	"goji.io/pat"
@@ -37,8 +36,8 @@ func (p *Plugin) InitWeb() {
 	web.CPMux.Handle(pat.New("/bansync"), sub)
 	web.CPMux.Handle(pat.New("/bansync/*"), sub)
 
+	// No bot permission check: alert-only servers deliberately give the bot no moderator permissions.
 	sub.Use(web.RequireBotMemberMW)
-	sub.Use(web.RequirePermMW(discordgo.PermissionBanMembers))
 
 	get := web.ControllerHandler(handleGetDashboard, "cp_bansync")
 	sub.Handle(pat.Get(""), get)
@@ -88,6 +87,7 @@ func handleGetDashboard(w http.ResponseWriter, r *http.Request) (web.TemplateDat
 	tmpl["ModeAuto"] = ModeAuto
 	tmpl["ScopeAll"] = ScopeAll
 	tmpl["HandlerLite"] = HandlerLite
+	tmpl["ModeAlert"] = ModeAlert
 	return tmpl, nil
 }
 
