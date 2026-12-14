@@ -32,6 +32,7 @@
                             <option value="approval" {{if eq .BanSync.Mode "approval"}}selected{{end}}>Request approval: post it with Ban and Ignore buttons</option>
                             <option value="auto" {{if eq .BanSync.Mode .ModeAuto}}selected{{end}}>Auto ban</option>
                             <option value="alert" {{if eq .BanSync.Mode .ModeAlert}}selected{{end}}>Alert only: warn moderators about members on a list, never ban</option>
+                            <option value="sendonly" {{if eq .BanSync.Mode "sendonly"}}selected{{end}}>Send only: share this server's bans, never receive any</option>
                         </select>
                         <p class="help-block">Alert only needs no moderator permissions. It only covers current members, and
                             this server's own bans aren't shared.</p>

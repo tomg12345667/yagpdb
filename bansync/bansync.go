@@ -104,6 +104,9 @@ const (
 	// ModeAlert is for servers where the bot has no moderator permissions: it
 	// only warns the moderators when someone on a list is a member.
 	ModeAlert = "alert"
+	// ModeSendOnly shares the server's bans to its lists but never applies,
+	// requests or alerts about bans from them.
+	ModeSendOnly = "sendonly"
 
 	ScopeMembers = "members"
 	ScopeAll     = "all"
@@ -156,7 +159,7 @@ func defaultGuildConfig(guildID int64) *GuildConfig {
 }
 
 func (c *GuildConfig) Normalize() {
-	if c.Mode != ModeAuto && c.Mode != ModeAlert {
+	if c.Mode != ModeAuto && c.Mode != ModeAlert && c.Mode != ModeSendOnly {
 		c.Mode = ModeApproval
 	}
 	if c.Scope != ScopeAll {
@@ -168,6 +171,11 @@ func (c *GuildConfig) Normalize() {
 	if c.ApproverRoles == nil {
 		c.ApproverRoles = []int64{}
 	}
+}
+
+// Receives reports whether bans from the lists reach this server at all.
+func (c *GuildConfig) Receives() bool {
+	return c.Mode != ModeSendOnly
 }
 
 // HaloHandles reports whether Halo, rather than the Ban Sync bot, acts for this server.

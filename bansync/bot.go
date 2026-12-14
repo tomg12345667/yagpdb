@@ -144,6 +144,11 @@ var cmdSyncBans = &commands.YAGCommand{
 			}
 		}
 
+		if cfg.Mode == ModeSendOnly {
+			return joinedMsg + "📤 This server is in send-only mode: its bans go to the list, and nothing from the list is " +
+				"applied here. Upload the bans you already have with `/synccurrentbans`.", nil
+		}
+
 		RunFullSyncAndReport(guildID, data.ChannelID)
 
 		return joinedMsg + fmt.Sprintf("🔄 Syncing bans now (%s, %s). I'll post the result here when it's done.\nSettings: `/setupban` or <%s>",
@@ -202,6 +207,7 @@ var (
 		{Name: "Auto ban", Value: ModeAuto},
 		{Name: "Request approval", Value: ModeApproval},
 		{Name: "Alert only (no ban permission needed)", Value: ModeAlert},
+		{Name: "Send only (share our bans, never receive)", Value: ModeSendOnly},
 	}
 	scopeChoices = []*discordgo.ApplicationCommandOptionChoice{
 		{Name: "Only current members", Value: ScopeMembers},
@@ -254,8 +260,10 @@ var cmdSetupBan = &commands.YAGCommand{
 				cfg.Mode = ModeApproval
 			case ModeAlert, "alerts", "warn", "notify":
 				cfg.Mode = ModeAlert
+			case ModeSendOnly, "send", "share", "off":
+				cfg.Mode = ModeSendOnly
 			default:
-				problems = append(problems, "`mode` must be `auto`, `approval` or `alert`")
+				problems = append(problems, "`mode` must be `auto`, `approval`, `alert` or `sendonly`")
 			}
 			changed = true
 		}
@@ -351,8 +359,14 @@ var cmdSetupBan = &commands.YAGCommand{
 			sb.WriteString("\nLists: " + strings.Join(names, ", "))
 		}
 
-		if cfg.Mode != ModeAuto && cfg.ApprovalChannel == 0 {
+		if cfg.Mode != ModeAuto && cfg.Mode != ModeSendOnly && cfg.ApprovalChannel == 0 {
 			sb.WriteString("\n\n⚠️ This mode needs a channel. Set one with the `channel` option.")
+		}
+		if cfg.Mode == ModeSendOnly {
+			sb.WriteString("\n\nℹ️ Send only: this server's bans go to its lists, but nothing from the lists is applied here.")
+			if !cfg.ShareBans {
+				sb.WriteString(" ⚠️ Sharing is off too, so ban sync does nothing here. Turn it on with `share:on`.")
+			}
 		}
 		if cfg.Mode == ModeAlert {
 			sb.WriteString("\n\nℹ️ Alert only: I never ban here. I warn your moderators when someone on a list is a member, " +
@@ -378,6 +392,8 @@ func modeLabel(mode string) string {
 		return "auto ban"
 	case ModeAlert:
 		return "alert only"
+	case ModeSendOnly:
+		return "send only"
 	}
 	return "request approval"
 }

@@ -137,7 +137,7 @@ func shareImported(ctx context.Context, list *List, entries []*Entry, sourceGuil
 		}
 
 		cfg, err := GetGuildConfig(ctx, g)
-		if err != nil || !cfg.HaloHandles() {
+		if err != nil || !cfg.HaloHandles() || !cfg.Receives() {
 			continue
 		}
 

@@ -129,7 +129,7 @@ func handlePeerEvent(ctx context.Context, ev PeerEvent) error {
 				continue
 			}
 			cfg, err := GetGuildConfig(ctx, g)
-			if err != nil || !cfg.HaloHandles() {
+			if err != nil || !cfg.HaloHandles() || !cfg.Receives() {
 				continue
 			}
 			if cfg.Mode == ModeAuto {

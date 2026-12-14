@@ -290,6 +290,9 @@ func ApplyBan(ctx context.Context, guildID int64, list *List, entry *Entry, know
 		return applySkipped, err
 	}
 
+	if cfg.Mode == ModeSendOnly {
+		return applySkipped, nil // shares its bans, receives nothing
+	}
 	if cfg.Mode == ModeAlert {
 		return applyAlert(ctx, cfg, list, entry, knownMember)
 	}
@@ -367,6 +370,9 @@ func applyUnban(ctx context.Context, guildID int64, list *List, userID int64, wh
 		return err
 	}
 
+	if cfg.Mode == ModeSendOnly {
+		return nil
+	}
 	if cfg.Mode == ModeAlert {
 		if ch, msg, ok := takePendingMessage(ctx, guildID, userID, pendingAlert); ok && msg != 0 {
 			closeMessage(ch, msg, "Taken off the list: "+why, 0x808080)
