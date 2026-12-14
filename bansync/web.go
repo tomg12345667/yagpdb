@@ -88,6 +88,9 @@ func handleGetDashboard(w http.ResponseWriter, r *http.Request) (web.TemplateDat
 	tmpl["ScopeAll"] = ScopeAll
 	tmpl["HandlerLite"] = HandlerLite
 	tmpl["ModeAlert"] = ModeAlert
+	if cfg.HasStaffLink() {
+		tmpl["BanSyncStaffGuild"] = guildName(cfg.StaffGuild)
+	}
 	return tmpl, nil
 }
 

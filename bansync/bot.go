@@ -30,7 +30,7 @@ func (p *Plugin) BotInit() {
 }
 
 func (p *Plugin) AddCommands() {
-	commands.AddRootCommands(p, cmdSyncBans, cmdSyncCurrentBans, cmdSetupBan)
+	commands.AddRootCommands(p, cmdSyncBans, cmdSyncCurrentBans, cmdSetupBan, cmdStaffAlerts)
 }
 
 // Each handler first checks the server is on a list, so servers that don't use
@@ -45,11 +45,17 @@ func onAList(ctx context.Context, guildID int64) bool {
 
 func handleBanAdd(evt *eventsystem.EventData) (retry bool, err error) {
 	data := evt.GuildBanAdd()
-	if data.User == nil || !onAList(evt.Context(), data.GuildID) {
+	if data.User == nil {
 		return false, nil
 	}
 	// Give the ban a moment to show up in the API with its reason.
 	time.Sleep(time.Second)
+	if err := LogStaffBan(evt.Context(), data.GuildID, data.User); err != nil {
+		logger.WithError(err).WithField("guild", data.GuildID).Warn("ban sync: failed logging ban to staff server")
+	}
+	if !onAList(evt.Context(), data.GuildID) {
+		return false, nil
+	}
 	return false, HandleLocalBan(evt.Context(), data.GuildID, data.User)
 }
 
@@ -339,6 +345,10 @@ var cmdSetupBan = &commands.YAGCommand{
 		} else {
 			sb.WriteString("• Approval channel: not set\n")
 		}
+		if cfg.HasStaffLink() {
+			sb.WriteString(fmt.Sprintf("• Staff server: **%s** <#%d>: cards and alerts go there instead%s. Change it with `/staffalerts` in that server.\n",
+				guildName(cfg.StaffGuild), cfg.StaffChannel, onOff(cfg.StaffBanLog, ", and this server's bans are logged there", "")))
+		}
 		sb.WriteString("• This server's bans: " + onOff(cfg.ShareBans, "shared to its lists", "not shared") + "\n")
 		sb.WriteString("• This server's unbans: " + onOff(cfg.ShareUnbans, "sent to the other servers", "kept local") + "\n")
 		if len(cfg.ApproverRoles) > 0 {
@@ -359,7 +369,7 @@ var cmdSetupBan = &commands.YAGCommand{
 			sb.WriteString("\nLists: " + strings.Join(names, ", "))
 		}
 
-		if cfg.Mode != ModeAuto && cfg.Mode != ModeSendOnly && cfg.ApprovalChannel == 0 {
+		if cfg.Mode != ModeAuto && cfg.Mode != ModeSendOnly && cardChannel(cfg) == 0 {
 			sb.WriteString("\n\n⚠️ This mode needs a channel. Set one with the `channel` option.")
 		}
 		if cfg.Mode == ModeSendOnly {
@@ -376,6 +386,128 @@ var cmdSetupBan = &commands.YAGCommand{
 		sb.WriteString(fmt.Sprintf("\n\nOptions: `mode`, `who`, `channel`, `unbans`, `share`. Dashboard: <%s>", dashboardLink(guildID)))
 		return sb.String(), nil
 	},
+}
+
+var cmdStaffAlerts = &commands.YAGCommand{
+	CmdCategory: commands.CategoryModeration,
+	Name:        "StaffAlerts",
+	Description: "Run in your staff server's channel: posts another server's ban sync requests and alerts here, and logs its bans here. Run with no options to see what's linked.",
+	ArgSwitches: []*dcmd.ArgDef{
+		{Name: "server", Help: "ID of the server whose alerts should come here", Type: dcmd.String},
+		{Name: "role", Help: "Staff role here that may press Ban / Ignore", Type: &commands.RoleArg{}},
+		{Name: "bans", Help: "Also log every ban made in that server here", Type: dcmd.String, Choices: onOffChoices},
+		{Name: "stop", Help: "Stop sending that server's alerts here", Type: dcmd.String, Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "Yes, stop", Value: "yes"}}},
+	},
+	SlashCommandEnabled: true,
+	DefaultEnabled:      true,
+	RunFunc: func(data *dcmd.Data) (any, error) {
+		if denied := requireManager(data); denied != "" {
+			return denied, nil
+		}
+		ctx := data.Context()
+		staffGuild := data.GuildData.GS.ID
+
+		serverArg := switchStr(data, "server")
+		if serverArg == "" {
+			links, err := StaffLinks(ctx, staffGuild)
+			if err != nil {
+				return nil, err
+			}
+			if len(links) == 0 {
+				return "No server sends its ban sync alerts here yet. In the channel you want them in, run " +
+					"`/staffalerts server:<main server ID> role:@Staff`.", nil
+			}
+			var sb strings.Builder
+			sb.WriteString("**Servers sending their ban sync alerts here**\n")
+			for _, c := range links {
+				sb.WriteString(fmt.Sprintf("• **%s** (`%d`) → <#%d>, bans %s, buttons: %s\n", guildName(c.GuildID), c.GuildID,
+					c.StaffChannel, onOff(c.StaffBanLog, "logged", "not logged"), staffRolesLabel(c.StaffRoles)))
+			}
+			return sb.String(), nil
+		}
+
+		mainID, err := strconv.ParseInt(strings.Trim(serverArg, "<>#` "), 10, 64)
+		if err != nil || mainID <= 0 {
+			return "`server` must be the main server's ID (right-click its icon → Copy Server ID, with Developer Mode on).", nil
+		}
+		if mainID == staffGuild {
+			return "That's this server. Run this in your **staff** server, and give it the **main** server's ID.", nil
+		}
+		if bot.State.GetGuild(mainID) == nil {
+			return "Halo isn't in that server, so it can't send its alerts here. Add Halo there first.", nil
+		}
+		if !common.IsOwner(data.Author.ID) {
+			ms, err := bot.GetMember(mainID, data.Author.ID)
+			ok := false
+			if err == nil && ms != nil {
+				ok, _ = bot.AdminOrPermMS(mainID, 0, ms, discordgo.PermissionManageGuild)
+			}
+			if !ok {
+				return fmt.Sprintf("You need **Manage Server** in **%s** too, to send its alerts here.", guildName(mainID)), nil
+			}
+		}
+
+		cfg, err := GetGuildConfig(ctx, mainID)
+		if err != nil {
+			return nil, err
+		}
+
+		if switchStr(data, "stop") != "" {
+			if !cfg.HasStaffLink() || cfg.StaffGuild != staffGuild {
+				return fmt.Sprintf("**%s** doesn't send its alerts here.", guildName(mainID)), nil
+			}
+			cfg.ClearStaffLink()
+			if err := SaveGuildConfig(ctx, cfg); err != nil {
+				return nil, err
+			}
+			return fmt.Sprintf("✅ Stopped. **%s**'s cards and alerts go back to its own channel.", guildName(mainID)), nil
+		}
+
+		newLink := cfg.StaffGuild != staffGuild
+		cfg.StaffGuild = staffGuild
+		cfg.StaffChannel = data.ChannelID
+		if newLink {
+			cfg.StaffRoles = []int64{}
+			cfg.StaffBanLog = true
+		}
+		if sw := data.Switch("role"); sw != nil && sw.Value != nil {
+			if r, ok := sw.Value.(*discordgo.Role); ok && r != nil {
+				cfg.StaffRoles = []int64{r.ID}
+			}
+		}
+		switch switchStr(data, "bans") {
+		case "on":
+			cfg.StaffBanLog = true
+		case "off":
+			cfg.StaffBanLog = false
+		}
+		if err := SaveGuildConfig(ctx, cfg); err != nil {
+			return nil, err
+		}
+
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("✅ **%s**'s ban sync requests and alerts will be posted in <#%d> instead of its own channel.\n",
+			guildName(mainID), data.ChannelID))
+		sb.WriteString("• Its bans: " + onOff(cfg.StaffBanLog, "logged here", "not logged here") + "\n")
+		sb.WriteString("• Who can press the buttons: " + staffRolesLabel(cfg.StaffRoles) + "\n")
+		if !cfg.HaloHandles() {
+			sb.WriteString("\nℹ️ The Ban Sync bot handles ban sync in that server, so it posts here instead of Halo. It must be in this server.")
+		} else if cfg.Mode != ModeAlert && cfg.Mode != ModeSendOnly {
+			sb.WriteString(fmt.Sprintf("\nHalo still needs **Ban Members** in **%s** for the Ban button to work.", guildName(mainID)))
+		}
+		return sb.String(), nil
+	},
+}
+
+func staffRolesLabel(roles []int64) string {
+	if len(roles) == 0 {
+		return "members with Ban Members here"
+	}
+	out := make([]string, 0, len(roles))
+	for _, r := range roles {
+		out = append(out, fmt.Sprintf("<@&%d>", r))
+	}
+	return strings.Join(out, ", ")
 }
 
 func switchStr(data *dcmd.Data, name string) string {
@@ -424,24 +556,44 @@ const (
 	actionDone   = "handled"
 )
 
-func approvalCustomID(action string, listID, userID int64) string {
-	return fmt.Sprintf("%s%s:%d:%d", approvalCustomIDPrefix, action, listID, userID)
+// The server the card is for is in the ID, because a staff server's cards
+// are pressed in a different server from the one they act on.
+func approvalCustomID(action string, listID, userID, guildID int64) string {
+	return fmt.Sprintf("%s%s:%d:%d:%d", approvalCustomIDPrefix, action, listID, userID, guildID)
 }
 
-func parseApprovalCustomID(id string) (action string, listID, userID int64, ok bool) {
+// parseApprovalCustomID also reads cards posted before the server was in the
+// ID; guildID is 0 for those, meaning the server they were pressed in.
+func parseApprovalCustomID(id string) (action string, listID, userID, guildID int64, ok bool) {
 	if !strings.HasPrefix(id, approvalCustomIDPrefix) {
-		return "", 0, 0, false
+		return "", 0, 0, 0, false
 	}
 	parts := strings.Split(strings.TrimPrefix(id, approvalCustomIDPrefix), ":")
-	if len(parts) != 3 {
-		return "", 0, 0, false
+	if len(parts) != 3 && len(parts) != 4 {
+		return "", 0, 0, 0, false
 	}
 	listID, err1 := strconv.ParseInt(parts[1], 10, 64)
 	userID, err2 := strconv.ParseInt(parts[2], 10, 64)
-	return parts[0], listID, userID, err1 == nil && err2 == nil
+	if err1 != nil || err2 != nil {
+		return "", 0, 0, 0, false
+	}
+	if len(parts) == 4 {
+		var err error
+		if guildID, err = strconv.ParseInt(parts[3], 10, 64); err != nil || guildID == 0 {
+			return "", 0, 0, 0, false
+		}
+	}
+	return parts[0], listID, userID, guildID, true
 }
 
-func postApproval(ctx context.Context, guildID, channelID int64, kind string, list *List, userID int64, reason, source string) error {
+func postApproval(ctx context.Context, cfg *GuildConfig, channelID int64, kind string, list *List, userID int64, reason, source string) error {
+	guildID := cfg.GuildID
+	// In a staff server, say which server the card is about.
+	toStaff := cfg.HasStaffLink() && channelID == cfg.StaffChannel
+	where := "here"
+	if toStaff {
+		where = "in **" + guildName(guildID) + "**"
+	}
 	user, _ := common.BotSession.User(userID)
 	userStr := fmt.Sprintf("<@%d> (`%d`)", userID, userID)
 	if user != nil {
@@ -458,17 +610,20 @@ func postApproval(ctx context.Context, guildID, channelID int64, kind string, li
 	if user != nil {
 		embed.Thumbnail = &discordgo.MessageEmbedThumbnail{URL: user.AvatarURL("128")}
 	}
+	if toStaff {
+		embed.Fields = append([]*discordgo.MessageEmbedField{{Name: "Server", Value: guildName(guildID)}}, embed.Fields...)
+	}
 
 	var buttons []discordgo.InteractiveComponent
 	if kind == pendingAlert {
 		embed.Title = "⚠️ A member is on a ban list"
 		embed.Color = 0xf1c40f
-		embed.Description = "Ban sync is in alert-only mode here, so nothing was done. Your moderators decide."
+		embed.Description = "Ban sync is in alert-only mode " + where + ", so nothing was done. Your moderators decide."
 		embed.Fields = append(embed.Fields,
 			&discordgo.MessageEmbedField{Name: "Banned in", Value: source, Inline: true},
 			&discordgo.MessageEmbedField{Name: "Reason", Value: truncate(reason, 1000)})
 		buttons = []discordgo.InteractiveComponent{
-			discordgo.Button{Label: "Mark handled", Style: discordgo.SecondaryButton, CustomID: approvalCustomID(actionDone, list.ID, userID)},
+			discordgo.Button{Label: "Mark handled", Style: discordgo.SecondaryButton, CustomID: approvalCustomID(actionDone, list.ID, userID, guildID)},
 		}
 	} else if kind == pendingBan {
 		embed.Title = "🔨 Ban requested by a ban list"
@@ -477,17 +632,17 @@ func postApproval(ctx context.Context, guildID, channelID int64, kind string, li
 			&discordgo.MessageEmbedField{Name: "Banned in", Value: source, Inline: true},
 			&discordgo.MessageEmbedField{Name: "Reason", Value: truncate(reason, 1000)})
 		buttons = []discordgo.InteractiveComponent{
-			discordgo.Button{Label: "Ban", Style: discordgo.DangerButton, CustomID: approvalCustomID(actionBan, list.ID, userID)},
-			discordgo.Button{Label: "Ignore", Style: discordgo.SecondaryButton, CustomID: approvalCustomID(actionIgnore, list.ID, userID)},
+			discordgo.Button{Label: "Ban", Style: discordgo.DangerButton, CustomID: approvalCustomID(actionBan, list.ID, userID, guildID)},
+			discordgo.Button{Label: "Ignore", Style: discordgo.SecondaryButton, CustomID: approvalCustomID(actionIgnore, list.ID, userID, guildID)},
 		}
 	} else {
 		embed.Title = "🔓 Unban requested by a ban list"
 		embed.Color = 0x62c65f
 		embed.Fields = append(embed.Fields, &discordgo.MessageEmbedField{Name: "Why", Value: truncate(reason, 1000)})
-		embed.Description = "This user was banned here by ban sync and has been unbanned on the list."
+		embed.Description = "This user was banned " + where + " by ban sync and has been unbanned on the list."
 		buttons = []discordgo.InteractiveComponent{
-			discordgo.Button{Label: "Unban", Style: discordgo.SuccessButton, CustomID: approvalCustomID(actionUnban, list.ID, userID)},
-			discordgo.Button{Label: "Keep banned", Style: discordgo.SecondaryButton, CustomID: approvalCustomID(actionKeep, list.ID, userID)},
+			discordgo.Button{Label: "Unban", Style: discordgo.SuccessButton, CustomID: approvalCustomID(actionUnban, list.ID, userID, guildID)},
+			discordgo.Button{Label: "Keep banned", Style: discordgo.SecondaryButton, CustomID: approvalCustomID(actionKeep, list.ID, userID, guildID)},
 		}
 	}
 
@@ -520,9 +675,12 @@ func handleApprovalInteraction(evt *eventsystem.EventData) (retry bool, err erro
 		return false, nil
 	}
 
-	action, listID, userID, ok := parseApprovalCustomID(ic.MessageComponentData().CustomID)
+	action, listID, userID, guildID, ok := parseApprovalCustomID(ic.MessageComponentData().CustomID)
 	if !ok {
 		return false, nil
+	}
+	if guildID == 0 {
+		guildID = ic.GuildID
 	}
 
 	err = evt.Session.CreateInteractionResponse(ic.ID, ic.Token, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredMessageUpdate})
@@ -538,8 +696,12 @@ func handleApprovalInteraction(evt *eventsystem.EventData) (retry bool, err erro
 	}
 
 	ctx := evt.Context()
-	if !canDecide(ctx, ic) {
-		reply("You need the **Ban Members** permission, or an approver role, to decide ban sync requests.")
+	if !canDecide(ctx, ic, guildID) {
+		if guildID != ic.GuildID {
+			reply("You need this server's ban sync staff role (or Ban Members here) to decide these requests.")
+		} else {
+			reply("You need the **Ban Members** permission, or an approver role, to decide ban sync requests.")
+		}
 		return false, nil
 	}
 
@@ -551,7 +713,7 @@ func handleApprovalInteraction(evt *eventsystem.EventData) (retry bool, err erro
 		kind = pendingAlert
 	}
 
-	claimed, err := takePending(ctx, ic.GuildID, userID, kind)
+	claimed, err := takePending(ctx, guildID, userID, kind)
 	if err != nil {
 		reply("Something went wrong, please try again.")
 		return false, err
@@ -582,26 +744,26 @@ func handleApprovalInteraction(evt *eventsystem.EventData) (retry bool, err erro
 			closeApproval(ic, "No longer on the list, nothing done", 0x808080)
 			return false, nil
 		}
-		markOwnAction(pendingBan, ic.GuildID, userID)
+		markOwnAction(pendingBan, guildID, userID)
 		reason := syncReason(list, fmt.Sprintf("%s (from %s, approved by %s)", entry.Reason, entrySource(entry), mod.String()))
-		if err := common.BotSession.GuildBanCreateWithReason(ic.GuildID, userID, reason, 0); err != nil {
-			_, _ = addPending(ctx, ic.GuildID, userID, pendingBan, listID)
-			reply("Discord refused the ban. Check that Halo's role is above theirs and has Ban Members: " + err.Error())
+		if err := common.BotSession.GuildBanCreateWithReason(guildID, userID, reason, 0); err != nil {
+			_, _ = addPending(ctx, guildID, userID, pendingBan, listID)
+			reply("Discord refused the ban. Check that Halo's role in " + guildName(guildID) + " is above theirs and has Ban Members: " + err.Error())
 			return false, nil
 		}
 		closeApproval(ic, fmt.Sprintf("Banned by %s", mod.Mention()), 0xd64848)
 
 	case actionIgnore:
-		if err := IgnoreUser(ctx, ic.GuildID, userID); err != nil {
+		if err := IgnoreUser(ctx, guildID, userID); err != nil {
 			return false, err
 		}
 		closeApproval(ic, fmt.Sprintf("Ignored by %s. This list ban won't be applied here.", mod.Mention()), 0x808080)
 
 	case actionUnban:
-		markOwnAction(pendingUnban, ic.GuildID, userID)
-		err := common.BotSession.GuildBanDeleteWithReason(ic.GuildID, userID, syncReason(list, "Unban approved by "+mod.String()))
+		markOwnAction(pendingUnban, guildID, userID)
+		err := common.BotSession.GuildBanDeleteWithReason(guildID, userID, syncReason(list, "Unban approved by "+mod.String()))
 		if err != nil && !isNotFound(err) {
-			_, _ = addPending(ctx, ic.GuildID, userID, pendingUnban, listID)
+			_, _ = addPending(ctx, guildID, userID, pendingUnban, listID)
 			reply("Discord refused the unban: " + err.Error())
 			return false, nil
 		}
@@ -612,7 +774,7 @@ func handleApprovalInteraction(evt *eventsystem.EventData) (retry bool, err erro
 
 	case actionDone:
 		// Handled once means no repeat alerts for them here.
-		if err := IgnoreUser(ctx, ic.GuildID, userID); err != nil {
+		if err := IgnoreUser(ctx, guildID, userID); err != nil {
 			return false, err
 		}
 		closeApproval(ic, fmt.Sprintf("Handled by %s", mod.Mention()), 0x62c65f)
@@ -641,10 +803,27 @@ func closeApproval(ic *discordgo.InteractionCreate, status string, color int) {
 	}
 }
 
-// canDecide: the bot owners, Ban Members (or admin), or one of the server's approver roles.
-func canDecide(ctx context.Context, ic *discordgo.InteractionCreate) bool {
+// canDecide: the bot owners, Ban Members (or admin), or one of the server's
+// approver roles. On a card in a staff server: the staff roles, or Ban
+// Members (or admin) in the staff server.
+func canDecide(ctx context.Context, ic *discordgo.InteractionCreate, guildID int64) bool {
 	if common.IsOwner(ic.Member.User.ID) {
 		return true // the bot owners can act in any server
+	}
+	if guildID != ic.GuildID {
+		cfg, err := GetGuildConfig(ctx, guildID)
+		if err != nil || !cfg.HasStaffLink() || cfg.StaffGuild != ic.GuildID {
+			return false // not (or no longer) this server's staff server
+		}
+		for _, role := range ic.Member.Roles {
+			for _, allowed := range cfg.StaffRoles {
+				if role == allowed {
+					return true
+				}
+			}
+		}
+		ok, err := bot.AdminOrPermMS(ic.GuildID, ic.ChannelID, dstate.MemberStateFromMember(ic.Member), discordgo.PermissionBanMembers)
+		return err == nil && ok
 	}
 	if cfg, err := GetGuildConfig(ctx, ic.GuildID); err == nil {
 		for _, role := range ic.Member.Roles {

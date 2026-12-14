@@ -99,7 +99,71 @@ func entrySource(e *Entry) string {
 	return guildName(e.SourceGuildID)
 }
 
+// cardChannel is where a server's cards and alerts go: its staff server's
+// channel when it has one Halo can reach, otherwise its own approval channel.
+func cardChannel(cfg *GuildConfig) int64 {
+	if cfg.HasStaffLink() && bot.State.GetGuild(cfg.StaffGuild) != nil {
+		return cfg.StaffChannel
+	}
+	return cfg.ApprovalChannel
+}
+
 // ---- incoming events ----
+
+// LogStaffBan posts a ban made in a server to its staff server, when it has
+// one with the ban log turned on.
+func LogStaffBan(ctx context.Context, guildID int64, user *discordgo.User) error {
+	cfg, err := GetGuildConfig(ctx, guildID)
+	if err != nil || !cfg.HaloHandles() || !cfg.StaffBanLog || !cfg.HasStaffLink() {
+		return err
+	}
+	if bot.State.GetGuild(cfg.StaffGuild) == nil {
+		return nil
+	}
+
+	reason := "Unknown (Halo needs Ban Members to read it)"
+	if ban, err := currentBan(guildID, user.ID); err == nil {
+		if ban == nil {
+			return nil // already unbanned again, e.g. a softban
+		}
+		reason = strings.TrimSpace(ban.Reason)
+		if reason == "" {
+			reason = "No reason given"
+		}
+	}
+
+	by := "Unknown"
+	if log, err := common.BotSession.GuildAuditLog(guildID, 0, 0, discordgo.AuditLogActionMemberBanAdd, 10); err == nil {
+		for _, e := range log.AuditLogEntries {
+			if e.TargetID == user.ID {
+				by = fmt.Sprintf("<@%d>", e.UserID)
+				for _, u := range log.Users {
+					if u.ID == e.UserID {
+						by = fmt.Sprintf("%s (<@%d>)", u.String(), u.ID)
+					}
+				}
+				break
+			}
+		}
+	}
+
+	embed := &discordgo.MessageEmbed{
+		Title: "🔨 Banned in " + guildName(guildID),
+		Color: 0xd64848,
+		Fields: []*discordgo.MessageEmbedField{
+			{Name: "User", Value: fmt.Sprintf("%s <@%d> (`%d`)", user.String(), user.ID, user.ID)},
+			{Name: "Banned by", Value: by, Inline: true},
+			{Name: "Reason", Value: truncate(reason, 1000)},
+		},
+		Thumbnail: &discordgo.MessageEmbedThumbnail{URL: user.AvatarURL("128")},
+		Timestamp: time.Now().Format(time.RFC3339),
+	}
+	_, err = common.BotSession.ChannelMessageSendComplex(cfg.StaffChannel, &discordgo.MessageSend{
+		Embeds:          []*discordgo.MessageEmbed{embed},
+		AllowedMentions: discordgo.AllowedMentions{},
+	})
+	return err
+}
 
 // HandleLocalBan shares a ban made in a server onto that server's lists.
 func HandleLocalBan(ctx context.Context, guildID int64, user *discordgo.User) error {
@@ -251,7 +315,7 @@ const (
 // applyAlert warns the moderators of an alert-only server that a member is on
 // a list. It never touches bans, so it works without moderator permissions.
 func applyAlert(ctx context.Context, cfg *GuildConfig, list *List, entry *Entry, knownMember bool) (applyResult, error) {
-	if cfg.ApprovalChannel == 0 {
+	if cardChannel(cfg) == 0 {
 		return applySkipped, nil
 	}
 	if !knownMember && !isMember(cfg.GuildID, entry.UserID) {
@@ -267,7 +331,7 @@ func applyAlert(ctx context.Context, cfg *GuildConfig, list *List, entry *Entry,
 	if entry.Moderator != "" {
 		source += " (by " + entry.Moderator + ")"
 	}
-	if err := postApproval(ctx, cfg.GuildID, cfg.ApprovalChannel, pendingAlert, list, entry.UserID, entry.Reason, source); err != nil {
+	if err := postApproval(ctx, cfg, cardChannel(cfg), pendingAlert, list, entry.UserID, entry.Reason, source); err != nil {
 		_, _ = takePending(ctx, cfg.GuildID, entry.UserID, pendingAlert)
 		return applySkipped, err
 	}
@@ -315,7 +379,7 @@ func ApplyBan(ctx context.Context, guildID int64, list *List, entry *Entry, know
 		return applyBanned, nil
 	}
 
-	if cfg.ApprovalChannel == 0 {
+	if cardChannel(cfg) == 0 {
 		return applySkipped, nil // nowhere to ask; picked up by the next sync once a channel is set
 	}
 
@@ -328,7 +392,7 @@ func ApplyBan(ctx context.Context, guildID int64, list *List, entry *Entry, know
 	if entry.Moderator != "" {
 		source += " (by " + entry.Moderator + ")"
 	}
-	if err := postApproval(ctx, guildID, cfg.ApprovalChannel, pendingBan, list, entry.UserID, entry.Reason, source); err != nil {
+	if err := postApproval(ctx, cfg, cardChannel(cfg), pendingBan, list, entry.UserID, entry.Reason, source); err != nil {
 		_, _ = takePending(ctx, guildID, entry.UserID, pendingBan)
 		return applySkipped, err
 	}
@@ -396,7 +460,7 @@ func applyUnban(ctx context.Context, guildID int64, list *List, userID int64, wh
 		return common.BotSession.GuildBanDeleteWithReason(guildID, userID, syncReason(list, why))
 	}
 
-	if cfg.ApprovalChannel == 0 {
+	if cardChannel(cfg) == 0 {
 		return nil
 	}
 
@@ -405,7 +469,7 @@ func applyUnban(ctx context.Context, guildID int64, list *List, userID int64, wh
 		return err
 	}
 
-	if err := postApproval(ctx, guildID, cfg.ApprovalChannel, pendingUnban, list, userID, why, ""); err != nil {
+	if err := postApproval(ctx, cfg, cardChannel(cfg), pendingUnban, list, userID, why, ""); err != nil {
 		_, _ = takePending(ctx, guildID, userID, pendingUnban)
 		return err
 	}

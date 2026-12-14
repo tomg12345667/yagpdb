@@ -96,6 +96,17 @@ ALTER TABLE bansync_guild_configs ADD COLUMN IF NOT EXISTS handler TEXT NOT NULL
 ALTER TABLE bansync_guild_configs ADD COLUMN IF NOT EXISTS approver_roles BIGINT[] NOT NULL DEFAULT '{}';
 `, `
 ALTER TABLE bansync_entries ADD COLUMN IF NOT EXISTS moderator TEXT NOT NULL DEFAULT '';
+`, `
+-- A staff server that gets this server's cards, alerts and (optionally) ban log.
+ALTER TABLE bansync_guild_configs ADD COLUMN IF NOT EXISTS staff_guild BIGINT NOT NULL DEFAULT 0;
+`, `
+ALTER TABLE bansync_guild_configs ADD COLUMN IF NOT EXISTS staff_channel BIGINT NOT NULL DEFAULT 0;
+`, `
+ALTER TABLE bansync_guild_configs ADD COLUMN IF NOT EXISTS staff_roles BIGINT[] NOT NULL DEFAULT '{}';
+`, `
+ALTER TABLE bansync_guild_configs ADD COLUMN IF NOT EXISTS staff_ban_log BOOLEAN NOT NULL DEFAULT false;
+`, `
+CREATE INDEX IF NOT EXISTS bansync_guild_configs_staff_idx ON bansync_guild_configs(staff_guild) WHERE staff_guild <> 0;
 `}
 
 const (
@@ -151,11 +162,19 @@ type GuildConfig struct {
 	ShareUnbans     bool
 	Handler         string
 	ApproverRoles   []int64
+
+	// Staff server link: cards and alerts go to StaffChannel (in StaffGuild)
+	// instead of ApprovalChannel, StaffRoles there may press the buttons, and
+	// with StaffBanLog every ban made in this server is logged there too.
+	StaffGuild   int64
+	StaffChannel int64
+	StaffRoles   []int64
+	StaffBanLog  bool
 }
 
 func defaultGuildConfig(guildID int64) *GuildConfig {
 	return &GuildConfig{GuildID: guildID, Mode: ModeApproval, Scope: ScopeMembers, ShareBans: true, ShareUnbans: true,
-		Handler: HandlerHalo, ApproverRoles: []int64{}}
+		Handler: HandlerHalo, ApproverRoles: []int64{}, StaffRoles: []int64{}}
 }
 
 func (c *GuildConfig) Normalize() {
@@ -171,6 +190,22 @@ func (c *GuildConfig) Normalize() {
 	if c.ApproverRoles == nil {
 		c.ApproverRoles = []int64{}
 	}
+	if c.StaffRoles == nil {
+		c.StaffRoles = []int64{}
+	}
+	if c.StaffGuild == 0 || c.StaffChannel == 0 {
+		c.StaffGuild, c.StaffChannel, c.StaffRoles, c.StaffBanLog = 0, 0, []int64{}, false
+	}
+}
+
+// HasStaffLink reports whether this server sends its cards and alerts to a staff server.
+func (c *GuildConfig) HasStaffLink() bool {
+	return c.StaffGuild != 0 && c.StaffChannel != 0
+}
+
+// ClearStaffLink stops sending anything to the staff server.
+func (c *GuildConfig) ClearStaffLink() {
+	c.StaffGuild, c.StaffChannel, c.StaffRoles, c.StaffBanLog = 0, 0, []int64{}, false
 }
 
 // Receives reports whether bans from the lists reach this server at all.
@@ -187,10 +222,11 @@ func (c *GuildConfig) HaloHandles() bool {
 
 func GetGuildConfig(ctx context.Context, guildID int64) (*GuildConfig, error) {
 	c := defaultGuildConfig(guildID)
-	var roles pq.Int64Array
-	err := common.PQ.QueryRowContext(ctx, `SELECT mode, scope, approval_channel, share_bans, share_unbans, handler, approver_roles
+	var roles, staffRoles pq.Int64Array
+	err := common.PQ.QueryRowContext(ctx, `SELECT mode, scope, approval_channel, share_bans, share_unbans, handler, approver_roles,
+	staff_guild, staff_channel, staff_roles, staff_ban_log
 FROM bansync_guild_configs WHERE guild_id = $1`, guildID).Scan(&c.Mode, &c.Scope, &c.ApprovalChannel, &c.ShareBans, &c.ShareUnbans,
-		&c.Handler, &roles)
+		&c.Handler, &roles, &c.StaffGuild, &c.StaffChannel, &staffRoles, &c.StaffBanLog)
 	if err == sql.ErrNoRows {
 		return c, nil
 	}
@@ -198,6 +234,7 @@ FROM bansync_guild_configs WHERE guild_id = $1`, guildID).Scan(&c.Mode, &c.Scope
 		return nil, errors.WithMessage(err, "load ban sync config")
 	}
 	c.ApproverRoles = []int64(roles)
+	c.StaffRoles = []int64(staffRoles)
 	c.Normalize()
 	return c, nil
 }
@@ -205,14 +242,46 @@ FROM bansync_guild_configs WHERE guild_id = $1`, guildID).Scan(&c.Mode, &c.Scope
 func SaveGuildConfig(ctx context.Context, c *GuildConfig) error {
 	c.Normalize()
 	_, err := common.PQ.ExecContext(ctx, `INSERT INTO bansync_guild_configs
-	(guild_id, mode, scope, approval_channel, share_bans, share_unbans, handler, approver_roles, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+	(guild_id, mode, scope, approval_channel, share_bans, share_unbans, handler, approver_roles,
+	staff_guild, staff_channel, staff_roles, staff_ban_log, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
 ON CONFLICT (guild_id) DO UPDATE SET mode = EXCLUDED.mode, scope = EXCLUDED.scope,
 	approval_channel = EXCLUDED.approval_channel, share_bans = EXCLUDED.share_bans,
 	share_unbans = EXCLUDED.share_unbans, handler = EXCLUDED.handler,
-	approver_roles = EXCLUDED.approver_roles, updated_at = now()`,
-		c.GuildID, c.Mode, c.Scope, c.ApprovalChannel, c.ShareBans, c.ShareUnbans, c.Handler, pq.Int64Array(c.ApproverRoles))
+	approver_roles = EXCLUDED.approver_roles, staff_guild = EXCLUDED.staff_guild,
+	staff_channel = EXCLUDED.staff_channel, staff_roles = EXCLUDED.staff_roles,
+	staff_ban_log = EXCLUDED.staff_ban_log, updated_at = now()`,
+		c.GuildID, c.Mode, c.Scope, c.ApprovalChannel, c.ShareBans, c.ShareUnbans, c.Handler, pq.Int64Array(c.ApproverRoles),
+		c.StaffGuild, c.StaffChannel, pq.Int64Array(c.StaffRoles), c.StaffBanLog)
 	return errors.WithMessage(err, "save ban sync config")
+}
+
+// StaffLinks returns the servers that send their cards and alerts to this staff server.
+func StaffLinks(ctx context.Context, staffGuild int64) ([]*GuildConfig, error) {
+	rows, err := common.PQ.QueryContext(ctx, `SELECT guild_id FROM bansync_guild_configs WHERE staff_guild = $1 ORDER BY guild_id`, staffGuild)
+	if err != nil {
+		return nil, errors.WithMessage(err, "load staff links")
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+
+	out := make([]*GuildConfig, 0, len(ids))
+	for _, id := range ids {
+		c, err := GetGuildConfig(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // ---- lists ----

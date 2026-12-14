@@ -52,6 +52,9 @@
                             {{textOnlyChannelOptions .ActiveGuild.Channels .BanSync.ApprovalChannel true "None"}}
                         </select>
                         <p class="help-block">Where approval requests and sync results are posted.</p>
+                        {{if .BanSyncStaffGuild}}
+                        <div class="alert alert-info">Requests and alerts go to your staff server, <b>{{.BanSyncStaffGuild}}</b>, instead{{if .BanSync.StaffBanLog}}, and this server's bans are logged there{{end}}. Change or stop it with <code>/staffalerts</code> in that server.</div>
+                        {{end}}
                     </div>
 
                     <div class="form-group">
