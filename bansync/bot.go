@@ -80,10 +80,12 @@ var cmdSyncBans = &commands.YAGCommand{
 	Name:                "SyncBans",
 	Description:         "Joins a ban list with its invite code and applies its bans, or re-applies the bans from this server's lists when run without a code.",
 	Arguments:           []*dcmd.ArgDef{{Name: "Code", Help: "Invite code for a ban list", Type: dcmd.String}},
-	RequireDiscordPerms: []int64{discordgo.PermissionManageGuild},
 	SlashCommandEnabled: true,
 	DefaultEnabled:      true,
 	RunFunc: func(data *dcmd.Data) (any, error) {
+		if denied := requireManager(data); denied != "" {
+			return denied, nil
+		}
 		ctx := data.Context()
 		guildID := data.GuildData.GS.ID
 		code := ""
@@ -153,11 +155,13 @@ var cmdSyncCurrentBans = &commands.YAGCommand{
 	CmdCategory:         commands.CategoryModeration,
 	Name:                "SyncCurrentBans",
 	Description:         "Uploads this server's existing bans to every ban list it's on. Running it again only adds new ones.",
-	RequireDiscordPerms: []int64{discordgo.PermissionManageGuild},
 	RequireBotPerms:     [][]int64{{discordgo.PermissionAdministrator}, {discordgo.PermissionBanMembers}},
 	SlashCommandEnabled: true,
 	DefaultEnabled:      true,
 	RunFunc: func(data *dcmd.Data) (any, error) {
+		if denied := requireManager(data); denied != "" {
+			return denied, nil
+		}
 		ctx := data.Context()
 		guildID := data.GuildData.GS.ID
 
@@ -225,10 +229,12 @@ var cmdSetupBan = &commands.YAGCommand{
 		{Name: "unbans", Help: "Send this server's unbans to the other servers, or keep them local", Type: dcmd.String, Choices: unbanChoices},
 		{Name: "share", Help: "Share this server's bans to its lists", Type: dcmd.String, Choices: onOffChoices},
 	},
-	RequireDiscordPerms: []int64{discordgo.PermissionManageGuild},
 	SlashCommandEnabled: true,
 	DefaultEnabled:      true,
 	RunFunc: func(data *dcmd.Data) (any, error) {
+		if denied := requireManager(data); denied != "" {
+			return denied, nil
+		}
 		ctx := data.Context()
 		guildID := data.GuildData.GS.ID
 
@@ -619,8 +625,11 @@ func closeApproval(ic *discordgo.InteractionCreate, status string, color int) {
 	}
 }
 
-// canDecide: Ban Members (or admin), or one of the server's approver roles.
+// canDecide: the bot owners, Ban Members (or admin), or one of the server's approver roles.
 func canDecide(ctx context.Context, ic *discordgo.InteractionCreate) bool {
+	if common.IsOwner(ic.Member.User.ID) {
+		return true // the bot owners can act in any server
+	}
 	if cfg, err := GetGuildConfig(ctx, ic.GuildID); err == nil {
 		for _, role := range ic.Member.Roles {
 			for _, allowed := range cfg.ApproverRoles {
@@ -654,4 +663,18 @@ func closeMessage(channelID, messageID int64, status string, color int) {
 	if err != nil {
 		logger.WithError(err).Warn("ban sync: failed closing card")
 	}
+}
+
+// requireManager allows members with Manage Server (or admins) and the bot
+// owners, who can set up ban sync in any server. It returns a message for
+// everyone else.
+func requireManager(data *dcmd.Data) string {
+	if common.IsOwner(data.Author.ID) {
+		return ""
+	}
+	ok, err := bot.AdminOrPermMS(data.GuildData.GS.ID, data.ChannelID, data.GuildData.MS, discordgo.PermissionManageGuild)
+	if err == nil && ok {
+		return ""
+	}
+	return "You need the **Manage Server** permission to set up ban sync here."
 }
