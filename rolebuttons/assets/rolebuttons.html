@@ -1,0 +1,541 @@
+{{define "cp_rolebuttons"}}
+{{template "cp_head" .}}
+<header class="page-header">
+    <h2>Role Menus</h2>
+</header>
+
+{{template "cp_alerts" .}}
+
+<style>
+    .rb-section { border-left: 4px solid var(--primary, #5865f2); }
+    .rb-option { display: grid; grid-template-columns: minmax(140px, 2fr) minmax(120px, 1.2fr) minmax(120px, 1.6fr) 110px auto; gap: .5rem; align-items: start; margin-bottom: .5rem; }
+    .rb-option .form-control { min-width: 0; }
+    .rb-option-tools { display: flex; gap: .25rem; }
+    .rb-option-head { display: grid; grid-template-columns: minmax(140px, 2fr) minmax(120px, 1.2fr) minmax(120px, 1.6fr) 110px auto; gap: .5rem; font-size: .8rem; opacity: .7; margin-bottom: .25rem; }
+    .rb-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .35rem; }
+    .rb-chip { display: inline-flex; align-items: center; gap: .35rem; padding: .1rem .5rem; border-radius: 1rem; background: rgba(88,101,242,.15); font-size: .85rem; }
+    .rb-chip button { border: 0; background: none; color: inherit; padding: 0; line-height: 1; cursor: pointer; }
+    .rb-rowcount.over { color: #ed4245; font-weight: 600; }
+    .rb-sticky { position: sticky; top: 1rem; }
+    @media (max-width: 991px) {
+        .rb-option, .rb-option-head { grid-template-columns: 1fr 1fr; }
+        .rb-option-head { display: none; }
+        .rb-sticky { position: static; }
+    }
+
+    /* Preview, styled like Discord's dark theme */
+    .rb-preview { background: #313338; color: #dbdee1; border-radius: 8px; padding: 1rem; font-family: "gg sans", "Noto Sans", "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 15px; }
+    .rb-msg { display: flex; gap: .9rem; }
+    .rb-avatar { width: 40px; height: 40px; border-radius: 50%; background: #5865f2; flex: none; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; }
+    .rb-author { font-weight: 600; color: #f2f3f5; }
+    .rb-author .rb-app { background: #5865f2; color: #fff; font-size: 10px; padding: 1px 4px; border-radius: 3px; margin-left: 4px; vertical-align: middle; }
+    .rb-embed { margin-top: .3rem; max-width: 520px; background: #2b2d31; border-left: 4px solid #5865f2; border-radius: 4px; padding: .5rem 1rem .75rem .75rem; }
+    .rb-embed-title { font-weight: 700; color: #f2f3f5; margin: .25rem 0; }
+    .rb-embed-desc { white-space: pre-wrap; font-size: 14px; }
+    .rb-field { margin-top: .5rem; font-size: 14px; }
+    .rb-field-name { font-weight: 700; color: #f2f3f5; }
+    .rb-field-rules { font-size: 12px; color: #949ba4; }
+    .rb-embed-footer { margin-top: .5rem; font-size: 12px; color: #949ba4; }
+    .rb-mention { background: rgba(88,101,242,.3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; }
+    .rb-rows { margin-top: .4rem; }
+    .rb-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .rb-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 2px 16px; border-radius: 3px; font-size: 14px; font-weight: 500; color: #fff; cursor: default; }
+    .rb-btn.primary { background: #5865f2; }
+    .rb-btn.secondary { background: #4e5058; }
+    .rb-btn.success { background: #248046; }
+    .rb-btn.danger { background: #da373c; }
+    .rb-btn img { width: 18px; height: 18px; }
+    .rb-empty { color: #949ba4; font-style: italic; }
+</style>
+
+{{if .RoleMenuNoManageRoles}}
+<div class="alert alert-warning">Halo doesn't have the <b>Manage Roles</b> permission, so it can't give out roles. Turn it on for Halo's role in Server Settings → Roles.</div>
+{{end}}
+
+{{if .RoleMenuEditing}}
+{{/* ===================== Editor ===================== */}}
+<div id="rb-root" class="row" data-guild-emojis="{{json .ActiveGuild.Emojis}}">
+    <div class="col-lg-7">
+        <form id="rb-form" method="post" action="/manage/{{.ActiveGuild.ID}}/rolemenus/save">
+            <input type="hidden" name="ID" value="{{if .RoleMenuEditingID}}{{.RoleMenuEditingID}}{{end}}">
+            <input type="hidden" name="Data" id="rb-data">
+
+            <section class="card mb-3">
+                <header class="card-header d-flex justify-content-between align-items-center">
+                    <h2 class="card-title">{{if .RoleMenuEditingID}}Edit role menu{{else}}New role menu{{end}}</h2>
+                    <a href="/manage/{{.ActiveGuild.ID}}/rolemenus" class="btn btn-sm btn-outline-secondary">← All menus</a>
+                </header>
+                <div class="card-body">
+                    <div class="form-group">
+                        <label for="rb-channel">Post it in</label>
+                        <select id="rb-channel" name="Channel" class="form-control">
+                            {{textOnlyChannelOptions .ActiveGuild.Channels .RoleMenuChannel true "Pick a channel"}}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="rb-title">Title</label>
+                        <input id="rb-title" class="form-control" maxlength="256" placeholder="Pick your roles">
+                    </div>
+                    <div class="form-group">
+                        <label for="rb-desc">Text</label>
+                        <textarea id="rb-desc" class="form-control" rows="3" maxlength="2000" data-emoji-picker placeholder="Click a button to get a role. Click it again to remove it."></textarea>
+                        <p class="help-block">Supports Discord formatting like **bold**.</p>
+                    </div>
+                    <div class="form-group mb-0">
+                        <label for="rb-color">Color</label>
+                        <input id="rb-color" type="color" class="form-control" style="max-width:6rem;height:2.4rem">
+                    </div>
+                </div>
+            </section>
+
+            <div id="rb-sections"></div>
+
+            <div class="d-flex flex-wrap align-items-center mb-4" style="gap:.75rem">
+                <button type="button" id="rb-add-section" class="btn btn-outline-primary"><i class="fas fa-plus"></i> Add a section</button>
+                <span class="rb-rowcount" id="rb-rowcount"></span>
+            </div>
+
+            <div id="rb-client-error" class="alert alert-danger" style="display:none"></div>
+
+            <div class="d-flex flex-wrap" style="gap:.5rem">
+                <button type="submit" class="btn btn-success btn-lg"><i class="fas fa-paper-plane"></i>
+                    {{if .RoleMenuEditingPosted}}Save &amp; update the message{{else}}Save &amp; post{{end}}</button>
+                <a href="/manage/{{.ActiveGuild.ID}}/rolemenus" class="btn btn-outline-secondary btn-lg">Cancel</a>
+            </div>
+        </form>
+
+        {{if .RoleMenuEditingID}}
+        <form method="post" action="/manage/{{.ActiveGuild.ID}}/rolemenus/delete" class="mt-3"
+              onsubmit="return confirm('Delete this role menu and its message? Members keep the roles they have.')">
+            <input type="hidden" name="ID" value="{{.RoleMenuEditingID}}">
+            <button type="submit" class="btn btn-link text-danger px-0"><i class="fas fa-trash"></i> Delete this menu</button>
+        </form>
+        {{end}}
+    </div>
+
+    <div class="col-lg-5">
+        <div class="rb-sticky">
+            <section class="card">
+                <header class="card-header"><h2 class="card-title">Preview</h2></header>
+                <div class="card-body">
+                    <div class="rb-preview" id="rb-preview"></div>
+                    <p class="help-block mt-2 mb-0">Members click a button to get the role, and again to remove it. Halo replies privately so the channel stays clean.</p>
+                </div>
+            </section>
+        </div>
+    </div>
+</div>
+
+<script src="/static/js/emojipicker.js?{{.StartedAtUnix}}"></script>
+<script>
+(function () {
+    var boot = {{.RoleMenuBoot}};
+    var menu = boot.menu || {};
+    var roles = boot.roles || [];
+    var maxRows = boot.max_rows || 5;
+    var roleByID = {};
+    roles.forEach(function (r) { roleByID[r.id] = r; });
+
+    var TEMP_PRESETS = [[0, "Keep the role"], [60, "1 hour"], [360, "6 hours"], [720, "12 hours"], [1440, "1 day"],
+        [4320, "3 days"], [10080, "1 week"], [43200, "30 days"], [-1, "Custom…"]];
+    var STYLES = [["secondary", "Grey"], ["primary", "Blurple"], ["success", "Green"], ["danger", "Red"]];
+
+    // ---- state ----
+    menu.title = menu.title || "";
+    menu.description = menu.description || "";
+    menu.color = menu.color || 0x5865f2;
+    menu.sections = (menu.sections || []).map(function (s) {
+        return {
+            name: s.name || "", note: s.note || "", mode: s.mode === "single" ? "single" : "multi",
+            max: s.max || 0, required_roles: (s.required_roles || []).map(String), temp_minutes: s.temp_minutes || 0,
+            options: (s.options || []).map(function (o) {
+                return { id: o.id || 0, role_id: String(o.role_id || ""), label: o.label || "", emoji: o.emoji || "", style: o.style || "secondary" };
+            })
+        };
+    });
+    if (!menu.sections.length) menu.sections.push(newSection());
+
+    function newSection() { return { name: "", note: "", mode: "multi", max: 0, required_roles: [], temp_minutes: 0, options: [] }; }
+
+    // ---- small DOM helper (textContent only, so names can't inject HTML) ----
+    function el(tag, attrs, kids) {
+        var n = document.createElement(tag);
+        Object.keys(attrs || {}).forEach(function (k) {
+            var v = attrs[k];
+            if (k === "class") n.className = v;
+            else if (k === "text") n.textContent = v;
+            else if (k.indexOf("on") === 0) n.addEventListener(k.slice(2), v);
+            else if (v === true) n.setAttribute(k, "");
+            else if (v !== false && v != null) n.setAttribute(k, v);
+        });
+        (kids || []).forEach(function (c) { if (c != null) n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+        return n;
+    }
+
+    function usedRoles() {
+        var used = {};
+        menu.sections.forEach(function (s) { s.options.forEach(function (o) { if (o.role_id) used[o.role_id] = true; }); });
+        return used;
+    }
+
+    function roleSelect(value, onChange, opts) {
+        opts = opts || {};
+        var sel = el("select", { class: "form-control", onchange: function () { onChange(sel.value); } });
+        sel.appendChild(el("option", { value: "", text: opts.placeholder || "Pick a role" }));
+        var used = opts.excludeUsed ? usedRoles() : {};
+        roles.forEach(function (r) {
+            var bad = opts.assignableOnly && (r.managed || !r.assignable);
+            var label = r.name + (opts.assignableOnly && r.managed ? " (managed)" : opts.assignableOnly && !r.assignable ? " (above Halo)" : "");
+            var o = el("option", { value: r.id, text: label, disabled: (bad || (used[r.id] && r.id !== value)) ? true : false });
+            if (r.color) o.style.color = r.color;
+            if (r.id === value) o.selected = true;
+            sel.appendChild(o);
+        });
+        return sel;
+    }
+
+    function moveItem(list, i, d) {
+        var j = i + d;
+        if (j < 0 || j >= list.length) return;
+        var t = list[i]; list[i] = list[j]; list[j] = t;
+    }
+
+    // ---- editor ----
+    var sectionsBox = document.getElementById("rb-sections");
+
+    function renderSections() {
+        sectionsBox.innerHTML = "";
+        menu.sections.forEach(function (s, si) { sectionsBox.appendChild(renderSection(s, si)); });
+        if (window.YAGEmojiPicker) YAGEmojiPicker.enhance(sectionsBox);
+        update();
+    }
+
+    function renderSection(s, si) {
+        var body = el("div", { class: "card-body" });
+
+        // Name + note
+        body.appendChild(el("div", { class: "form-row" }, [
+            el("div", { class: "form-group col-md-5" }, [
+                el("label", { text: "Section name" }),
+                el("input", { class: "form-control", maxlength: "100", value: s.name, placeholder: menu.sections.length > 1 ? "e.g. Colors" : "Optional",
+                    oninput: function (e) { s.name = e.target.value; update(); } })
+            ]),
+            el("div", { class: "form-group col-md-7" }, [
+                el("label", { text: "Note (optional)" }),
+                el("input", { class: "form-control", maxlength: "300", value: s.note, placeholder: "e.g. Pick a color for your name",
+                    oninput: function (e) { s.note = e.target.value; update(); } })
+            ])
+        ]));
+
+        // Rules
+        var maxInput = el("input", { type: "number", min: "1", max: "25", class: "form-control", style: "max-width:5rem", value: s.max || 1,
+            oninput: function (e) { s.max = Math.max(1, parseInt(e.target.value, 10) || 1); update(); } });
+        var modeSel = el("select", { class: "form-control", onchange: function () {
+            var v = modeSel.value;
+            s.mode = v === "single" ? "single" : "multi";
+            s.max = v === "max" ? Math.max(1, parseInt(maxInput.value, 10) || 1) : 0;
+            maxWrap.style.display = v === "max" ? "flex" : "none";
+            update();
+        } }, [
+            el("option", { value: "any", text: "As many as they like" }),
+            el("option", { value: "single", text: "Only one (swaps)" }),
+            el("option", { value: "max", text: "Up to a number…" })
+        ]);
+        modeSel.value = s.mode === "single" ? "single" : s.max > 0 ? "max" : "any";
+        var maxWrap = el("div", { class: "align-items-center mt-1", style: "gap:.5rem;display:" + (modeSel.value === "max" ? "flex" : "none") }, [
+            el("span", { text: "Up to" }), maxInput, el("span", { text: "roles" })]);
+
+        // Temporary
+        var customHours = el("input", { type: "number", min: "1", max: "8760", class: "form-control", style: "max-width:6rem",
+            value: s.temp_minutes ? Math.max(1, Math.round(s.temp_minutes / 60)) : 24,
+            oninput: function (e) { s.temp_minutes = Math.max(1, parseInt(e.target.value, 10) || 1) * 60; update(); } });
+        var tempSel = el("select", { class: "form-control", onchange: function () {
+            var v = parseInt(tempSel.value, 10);
+            customWrap.style.display = v === -1 ? "flex" : "none";
+            s.temp_minutes = v === -1 ? Math.max(1, parseInt(customHours.value, 10) || 1) * 60 : v;
+            update();
+        } }, TEMP_PRESETS.map(function (p) { return el("option", { value: String(p[0]), text: p[1] }); }));
+        var preset = TEMP_PRESETS.some(function (p) { return p[0] === s.temp_minutes; });
+        tempSel.value = preset ? String(s.temp_minutes) : "-1";
+        var customWrap = el("div", { class: "align-items-center mt-1", style: "gap:.5rem;display:" + (preset ? "none" : "flex") }, [
+            el("span", { text: "Remove after" }), customHours, el("span", { text: "hours" })]);
+
+        // Required roles
+        var chips = el("div", { class: "rb-chips" });
+        s.required_roles.forEach(function (id, ri) {
+            var r = roleByID[id];
+            chips.appendChild(el("span", { class: "rb-chip" }, [
+                "@" + (r ? r.name : "deleted role"),
+                el("button", { type: "button", title: "Remove", text: "×", onclick: function () { s.required_roles.splice(ri, 1); renderSections(); } })
+            ]));
+        });
+        var reqSel = roleSelect("", function (v) {
+            if (v && s.required_roles.indexOf(v) < 0 && s.required_roles.length < 10) s.required_roles.push(v);
+            renderSections();
+        }, { placeholder: s.required_roles.length ? "Add another…" : "Everyone can use it" });
+
+        body.appendChild(el("div", { class: "form-row" }, [
+            el("div", { class: "form-group col-md-4" }, [el("label", { text: "Members can pick" }), modeSel, maxWrap]),
+            el("div", { class: "form-group col-md-4" }, [el("label", { text: "Temporary roles" }), tempSel, customWrap]),
+            el("div", { class: "form-group col-md-4" }, [el("label", { text: "Only for members with" }), chips, reqSel])
+        ]));
+
+        // Buttons
+        body.appendChild(el("label", { class: "d-block mt-2", text: "Buttons" }));
+        if (s.options.length) {
+            body.appendChild(el("div", { class: "rb-option-head" }, [
+                el("span", { text: "Role" }), el("span", { text: "Emoji" }), el("span", { text: "Label" }), el("span", { text: "Color" }), el("span")]));
+        }
+        s.options.forEach(function (o, oi) { body.appendChild(renderOption(s, o, oi)); });
+        if (!s.options.length) body.appendChild(el("p", { class: "text-muted", text: "No roles yet." }));
+        body.appendChild(el("button", { type: "button", class: "btn btn-sm btn-outline-primary", onclick: function () {
+            s.options.push({ id: 0, role_id: "", label: "", emoji: "", style: "secondary" });
+            renderSections();
+        } }, [el("i", { class: "fas fa-plus" }), " Add a role"]));
+
+        var title = s.name || (menu.sections.length > 1 ? "Section " + (si + 1) : "Roles");
+        return el("section", { class: "card mb-3 rb-section" }, [
+            el("header", { class: "card-header d-flex justify-content-between align-items-center" }, [
+                el("h2", { class: "card-title", text: title }),
+                el("div", { class: "btn-group btn-group-sm" }, [
+                    el("button", { type: "button", class: "btn btn-outline-secondary", title: "Move up", disabled: si === 0,
+                        onclick: function () { moveItem(menu.sections, si, -1); renderSections(); } }, [el("i", { class: "fas fa-arrow-up" })]),
+                    el("button", { type: "button", class: "btn btn-outline-secondary", title: "Move down", disabled: si === menu.sections.length - 1,
+                        onclick: function () { moveItem(menu.sections, si, 1); renderSections(); } }, [el("i", { class: "fas fa-arrow-down" })]),
+                    el("button", { type: "button", class: "btn btn-outline-danger", title: "Delete section", disabled: menu.sections.length === 1,
+                        onclick: function () { if (!s.options.length || confirm("Delete this section and its buttons?")) { menu.sections.splice(si, 1); renderSections(); } } },
+                        [el("i", { class: "fas fa-trash" })])
+                ])
+            ]),
+            body
+        ]);
+    }
+
+    function renderOption(s, o, oi) {
+        var role = roleSelect(o.role_id, function (v) { o.role_id = v; renderSections(); }, { assignableOnly: true, excludeUsed: true });
+        var emoji = el("input", { class: "form-control", value: o.emoji, placeholder: "🔴", "data-emoji-picker": "replace",
+            oninput: function (e) { o.emoji = e.target.value; update(); } });
+        var r = roleByID[o.role_id];
+        var label = el("input", { class: "form-control", maxlength: "80", value: o.label, placeholder: r ? r.name : "Label",
+            oninput: function (e) { o.label = e.target.value; update(); } });
+        var style = el("select", { class: "form-control", onchange: function () { o.style = style.value; update(); } },
+            STYLES.map(function (p) { return el("option", { value: p[0], text: p[1] }); }));
+        style.value = o.style;
+        return el("div", { class: "rb-option" }, [role, el("div", {}, [emoji]), label, style,
+            el("div", { class: "rb-option-tools" }, [
+                el("button", { type: "button", class: "btn btn-sm btn-outline-secondary", title: "Move up", disabled: oi === 0,
+                    onclick: function () { moveItem(s.options, oi, -1); renderSections(); } }, [el("i", { class: "fas fa-arrow-up" })]),
+                el("button", { type: "button", class: "btn btn-sm btn-outline-danger", title: "Remove",
+                    onclick: function () { s.options.splice(oi, 1); renderSections(); } }, [el("i", { class: "fas fa-times" })])
+            ])]);
+    }
+
+    // ---- top fields ----
+    var titleIn = document.getElementById("rb-title"), descIn = document.getElementById("rb-desc"), colorIn = document.getElementById("rb-color");
+    titleIn.value = menu.title;
+    descIn.value = menu.description;
+    colorIn.value = "#" + ("000000" + menu.color.toString(16)).slice(-6);
+    titleIn.addEventListener("input", function () { menu.title = titleIn.value; update(); });
+    descIn.addEventListener("input", function () { menu.description = descIn.value; update(); });
+    colorIn.addEventListener("input", function () { menu.color = parseInt(colorIn.value.slice(1), 16) || 0x5865f2; update(); });
+    document.getElementById("rb-add-section").addEventListener("click", function () {
+        menu.sections.push(newSection());
+        renderSections();
+    });
+
+    // ---- preview ----
+    function rowsUsed() {
+        return menu.sections.reduce(function (n, s) { return n + Math.ceil(s.options.length / 5); }, 0);
+    }
+
+    function mention(id) {
+        var r = roleByID[id];
+        return el("span", { class: "rb-mention", text: "@" + (r ? r.name : "deleted-role") });
+    }
+
+    function humanMinutes(min) {
+        var d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60), m = min % 60, parts = [];
+        [[d, "day"], [h, "hour"], [m, "minute"]].forEach(function (p) { if (p[0]) parts.push(p[0] + " " + p[1] + (p[0] > 1 ? "s" : "")); });
+        return parts.join(" ");
+    }
+
+    function rulesNode(s) {
+        var n = el("div", { class: "rb-field-rules" });
+        n.appendChild(document.createTextNode(s.mode === "single" ? "Pick one" : s.max > 0 ? "Pick up to " + s.max : "Pick as many as you like"));
+        if (s.required_roles.length) {
+            n.appendChild(document.createTextNode(" · needs "));
+            s.required_roles.forEach(function (id, i) {
+                if (i) n.appendChild(document.createTextNode(" or "));
+                n.appendChild(mention(id));
+            });
+        }
+        if (s.temp_minutes > 0) n.appendChild(document.createTextNode(" · removed after " + humanMinutes(s.temp_minutes)));
+        return n;
+    }
+
+    // **bold** only; everything else is plain text.
+    function formatted(text) {
+        var frag = document.createDocumentFragment();
+        text.split(/(\*\*[^*]+\*\*)/).forEach(function (part) {
+            if (/^\*\*[^*]+\*\*$/.test(part)) frag.appendChild(el("strong", { text: part.slice(2, -2) }));
+            else if (part) frag.appendChild(document.createTextNode(part));
+        });
+        return frag;
+    }
+
+    function emojiNode(text) {
+        if (!text || !window.YAGEmojiPicker) return text ? el("span", { text: text }) : null;
+        var e = YAGEmojiPicker.parse(text);
+        if (e && e.id) return el("img", { src: "https://cdn.discordapp.com/emojis/" + e.id + "." + (e.animated ? "gif" : "png"), alt: e.name });
+        return e ? el("span", { text: e.name }) : null;
+    }
+
+    var preview = document.getElementById("rb-preview");
+    function renderPreview() {
+        var embed = el("div", { class: "rb-embed" });
+        embed.style.borderLeftColor = "#" + ("000000" + menu.color.toString(16)).slice(-6);
+        if (menu.title) embed.appendChild(el("div", { class: "rb-embed-title", text: menu.title }));
+        if (menu.description) { var d = el("div", { class: "rb-embed-desc" }); d.appendChild(formatted(menu.description)); embed.appendChild(d); }
+        var rows = el("div", { class: "rb-rows" });
+        menu.sections.forEach(function (s, si) {
+            var name = s.name || (menu.sections.length > 1 ? "Section " + (si + 1) : "");
+            var field = el("div", { class: "rb-field" });
+            if (name) field.appendChild(el("div", { class: "rb-field-name", text: name }));
+            if (s.note) field.appendChild(el("div", { text: s.note }));
+            field.appendChild(rulesNode(s));
+            embed.appendChild(field);
+            var row = null;
+            s.options.forEach(function (o, oi) {
+                if (oi % 5 === 0) { row = el("div", { class: "rb-row" }); rows.appendChild(row); }
+                var r = roleByID[o.role_id];
+                var btn = el("span", { class: "rb-btn " + o.style });
+                var e = emojiNode(o.emoji);
+                if (e) btn.appendChild(e);
+                btn.appendChild(el("span", { text: o.label || (r ? r.name : "Pick a role") }));
+                row.appendChild(btn);
+            });
+        });
+        embed.appendChild(el("div", { class: "rb-embed-footer", text: "Click a button to add or remove a role." }));
+        if (!rows.childNodes.length) rows.appendChild(el("div", { class: "rb-empty", text: "Add a role to see its button here." }));
+
+        preview.innerHTML = "";
+        preview.appendChild(el("div", { class: "rb-msg" }, [
+            el("div", { class: "rb-avatar", text: "H" }),
+            el("div", { style: "min-width:0;flex:1" }, [
+                el("div", {}, [el("span", { class: "rb-author", text: "Halo" }), el("span", { class: "rb-app", text: "APP" })]),
+                embed, rows
+            ])
+        ]));
+    }
+
+    function update() {
+        var used = rowsUsed(), rc = document.getElementById("rb-rowcount");
+        rc.textContent = "Buttons use " + used + " of " + maxRows + " rows (each section starts a new row of up to 5).";
+        rc.classList.toggle("over", used > maxRows);
+        renderPreview();
+    }
+
+    // ---- save ----
+    document.getElementById("rb-form").addEventListener("submit", function (e) {
+        var err = "";
+        if (!document.getElementById("rb-channel").value) err = "Pick a channel to post the menu in.";
+        else if (rowsUsed() > maxRows) err = "Too many buttons: Discord allows " + maxRows + " rows. Remove some buttons or merge sections.";
+        else if (!menu.sections.some(function (s) { return s.options.length; })) err = "Add at least one role.";
+        else if (menu.sections.some(function (s) { return s.options.some(function (o) { return !o.role_id; }); })) err = "Pick a role for every button.";
+        var box = document.getElementById("rb-client-error");
+        if (err) {
+            e.preventDefault();
+            box.textContent = err;
+            box.style.display = "";
+            return;
+        }
+        box.style.display = "none";
+        var out = {
+            title: menu.title, description: menu.description, color: menu.color, next_option_id: menu.next_option_id || 0,
+            sections: menu.sections.map(function (s) {
+                return {
+                    name: s.name, note: s.note, mode: s.mode, max: s.mode === "single" ? 0 : s.max,
+                    required_roles: s.required_roles, temp_minutes: s.temp_minutes,
+                    options: s.options.map(function (o) { return { id: o.id, role_id: o.role_id, label: o.label, emoji: o.emoji, style: o.style }; })
+                };
+            })
+        };
+        document.getElementById("rb-data").value = JSON.stringify(out);
+    });
+
+    if (window.YAGEmojiPicker) YAGEmojiPicker.enhance(document.getElementById("rb-root"));
+    renderSections();
+})();
+</script>
+
+{{else}}
+{{/* ===================== Menu list ===================== */}}
+<div class="row">
+    <div class="col-lg-9">
+        <section class="card">
+            <header class="card-header d-flex justify-content-between align-items-center">
+                <h2 class="card-title">Your role menus</h2>
+                {{if lt (len .RoleMenus) .RoleMenuMax}}
+                <a href="/manage/{{.ActiveGuild.ID}}/rolemenus?new=1" class="btn btn-success"><i class="fas fa-plus"></i> New role menu</a>
+                {{end}}
+            </header>
+            <div class="card-body">
+                {{if .RoleMenus}}
+                <div class="table-responsive">
+                    <table class="table table-hover mb-0">
+                        <thead><tr><th>Menu</th><th>Channel</th><th>Roles</th><th>Status</th><th></th></tr></thead>
+                        <tbody>
+                        {{range .RoleMenus}}
+                        <tr>
+                            <td><a href="/manage/{{$.ActiveGuild.ID}}/rolemenus?edit={{.ID}}"><b>{{.Title}}</b></a>
+                                {{if gt .Sections 1}}<br><small class="text-muted">{{.Sections}} sections</small>{{end}}</td>
+                            <td>#{{with $.ActiveGuild.GetChannel .ChannelID}}{{.Name}}{{else}}deleted-channel{{end}}</td>
+                            <td>{{.Roles}}</td>
+                            <td>{{if .MessageID}}<span class="text-success"><i class="fas fa-check-circle"></i> Posted</span>
+                                {{else}}<span class="text-warning"><i class="fas fa-exclamation-triangle"></i> Message deleted</span>{{end}}</td>
+                            <td class="text-right text-nowrap">
+                                <a href="/manage/{{$.ActiveGuild.ID}}/rolemenus?edit={{.ID}}" class="btn btn-sm btn-primary">Edit</a>
+                                <form method="post" action="/manage/{{$.ActiveGuild.ID}}/rolemenus/repost" class="d-inline">
+                                    <input type="hidden" name="ID" value="{{.ID}}">
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary" title="Post it again at the bottom of the channel">Repost</button>
+                                </form>
+                                <form method="post" action="/manage/{{$.ActiveGuild.ID}}/rolemenus/delete" class="d-inline"
+                                      onsubmit="return confirm('Delete this role menu and its message? Members keep the roles they have.')">
+                                    <input type="hidden" name="ID" value="{{.ID}}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                                </form>
+                            </td>
+                        </tr>
+                        {{end}}
+                        </tbody>
+                    </table>
+                </div>
+                {{else}}
+                <div class="text-center py-4">
+                    <p class="lead mb-2">No role menus yet.</p>
+                    <p class="text-muted">A role menu is a message with buttons. Members click a button to get a role, and click it again to remove it.</p>
+                    <a href="/manage/{{.ActiveGuild.ID}}/rolemenus?new=1" class="btn btn-success btn-lg"><i class="fas fa-plus"></i> Make your first role menu</a>
+                </div>
+                {{end}}
+            </div>
+        </section>
+    </div>
+    <div class="col-lg-3">
+        <section class="card">
+            <header class="card-header"><h2 class="card-title">How it works</h2></header>
+            <div class="card-body">
+                <ol class="pl-3 mb-0">
+                    <li>Make a menu and pick its channel.</li>
+                    <li>Add sections, like <b>Colors</b> or <b>Pings</b>, and the roles in each.</li>
+                    <li>Set each section's rules: pick one, a limit, who can use it, or temporary roles.</li>
+                    <li>Press <b>Save &amp; post</b>. Editing later updates the same message.</li>
+                </ol>
+                <p class="help-block mt-3 mb-0">Halo's role must be above the roles it gives out.</p>
+            </div>
+        </section>
+    </div>
+</div>
+{{end}}
+
+{{template "cp_footer" .}}
+{{end}}

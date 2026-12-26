@@ -41,7 +41,7 @@ import (
 	"github.com/botlabs-gg/yagpdb/v2/reddit"
 	"github.com/botlabs-gg/yagpdb/v2/reminders"
 	"github.com/botlabs-gg/yagpdb/v2/reputation"
-	"github.com/botlabs-gg/yagpdb/v2/rolecommands"
+	"github.com/botlabs-gg/yagpdb/v2/rolebuttons"
 	"github.com/botlabs-gg/yagpdb/v2/rss"
 	"github.com/botlabs-gg/yagpdb/v2/rsvp"
 	"github.com/botlabs-gg/yagpdb/v2/safebrowsing"
@@ -86,7 +86,9 @@ func main() {
 	reminders.RegisterPlugin()
 	soundboard.RegisterPlugin()
 	youtube.RegisterPlugin()
-	rolecommands.RegisterPlugin()
+	// The built-in role commands and role menus are replaced by role buttons
+	// (rolebuttons). Their data stays in the database.
+	rolebuttons.RegisterPlugin()
 	cah.RegisterPlugin()
 	tickets.RegisterPlugin()
 	messagecreator.RegisterPlugin()
