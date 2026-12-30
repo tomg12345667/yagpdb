@@ -1,0 +1,123 @@
+{{define "halonet_owner"}}
+
+{{template "cp_head" .}}
+<header class="page-header">
+    <h2>Owner panel &middot; Halo Network</h2>
+</header>
+
+{{template "owner_panel_nav" "network"}}
+{{template "cp_alerts" .}}
+
+{{if .NewKey}}
+<div class="alert alert-success">
+    <p class="mb-2"><b>Key for {{.NewKeyFor}}</b>. Copy it now: it's only shown once. Add these lines to that instance's <code>app.env</code>, then restart it:</p>
+    <pre class="mb-0 p-2 bg-white border rounded" style="user-select:all">YAGPDB_HALONET_HUB_URL={{.HubURL}}
+YAGPDB_HALONET_KEY={{.NewKey}}</pre>
+</div>
+{{end}}
+
+<div class="row">
+    <div class="col-lg-8">
+        <section class="card mb-4">
+            <header class="card-header"><h2 class="card-title">Connected instances ({{len .Peers}})</h2></header>
+            <div class="card-body">
+                {{if .Peers}}
+                <div class="table-responsive">
+                <table class="table mb-0">
+                    <thead><tr><th>Instance</th><th>Status</th><th>Servers</th><th></th></tr></thead>
+                    <tbody>
+                    {{range .Peers}}
+                    <tr>
+                        <td><b>{{.Name}}</b>{{if .Version}}<br><small class="text-muted">{{.Version}}</small>{{end}}</td>
+                        <td>
+                            {{if eq .Status "online"}}<span class="text-success"><i class="fas fa-circle"></i> Online</span>
+                            {{else if eq .Status "offline"}}<span class="text-danger"><i class="fas fa-circle"></i> Offline: Halo is covering</span>
+                            {{else if eq .Status "disabled"}}<span class="text-muted"><i class="fas fa-ban"></i> Disabled</span>
+                            {{else}}<span class="text-warning"><i class="far fa-circle"></i> Never connected</span>{{end}}
+                            {{if .LastSeen}}<br><small class="text-muted">Last check-in {{.LastSeen}}</small>{{end}}
+                        </td>
+                        <td>{{len .Guilds}}<br><small class="text-muted">{{.Covered}} with Halo (covered)</small></td>
+                        <td class="text-right text-nowrap">
+                            <form method="post" action="/admin/network/toggle" class="d-inline">
+                                <input type="hidden" name="ID" value="{{.ID}}">
+                                <input type="hidden" name="Enabled" value="{{if .Enabled}}false{{else}}true{{end}}">
+                                <button class="btn btn-sm btn-outline-secondary">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
+                            </form>
+                            <form method="post" action="/admin/network/regenkey" class="d-inline" onsubmit="return confirm('Make a new key? The old one stops working right away.')">
+                                <input type="hidden" name="ID" value="{{.ID}}"><input type="hidden" name="Name" value="{{.Name}}">
+                                <button class="btn btn-sm btn-outline-secondary">New key</button>
+                            </form>
+                            <form method="post" action="/admin/network/delete" class="d-inline" onsubmit="return confirm('Remove {{.Name}} from Halo Network?')">
+                                <input type="hidden" name="ID" value="{{.ID}}">
+                                <button class="btn btn-sm btn-outline-danger">Remove</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {{end}}
+                    </tbody>
+                </table>
+                </div>
+                {{else}}
+                <p class="text-muted mb-0">No instances yet. Add one below, e.g. <b>Vortex</b>.</p>
+                {{end}}
+            </div>
+        </section>
+
+        <section class="card mb-4">
+            <header class="card-header"><h2 class="card-title">Recent network activity</h2></header>
+            <div class="card-body">
+                {{if .Events}}
+                <div class="table-responsive">
+                <table class="table table-sm mb-0">
+                    <thead><tr><th>When</th><th>Action</th><th>User</th><th>Server</th><th>Via</th></tr></thead>
+                    <tbody>
+                    {{range .Events}}
+                    <tr>
+                        <td class="text-nowrap"><small>{{formatTime .CreatedAt}}</small></td>
+                        <td>{{.Kind}}</td>
+                        <td>{{if .UserName}}{{.UserName}}{{else}}<code>{{.UserID}}</code>{{end}}</td>
+                        <td>{{if .GuildName}}{{.GuildName}}{{else}}<code>{{.GuildID}}</code>{{end}}</td>
+                        <td>{{.Source}}</td>
+                    </tr>
+                    {{end}}
+                    </tbody>
+                </table>
+                </div>
+                {{else}}
+                <p class="text-muted mb-0">Nothing yet.</p>
+                {{end}}
+            </div>
+        </section>
+    </div>
+
+    <div class="col-lg-4">
+        <section class="card mb-4">
+            <header class="card-header"><h2 class="card-title">Add an instance</h2></header>
+            <div class="card-body">
+                <form method="post" action="/admin/network/create">
+                    <div class="form-group">
+                        <label for="halonet-name">Name</label>
+                        <input id="halonet-name" name="Name" class="form-control" maxlength="50" placeholder="Vortex Moderation" required>
+                        <p class="help-block">Shown in alerts and feeds, e.g. "Vortex Moderation is offline".</p>
+                    </div>
+                    <button class="btn btn-success">Create key</button>
+                </form>
+            </div>
+        </section>
+        <section class="card">
+            <header class="card-header"><h2 class="card-title">How it works</h2></header>
+            <div class="card-body">
+                <ol class="pl-3 mb-2">
+                    <li>Create a key here for the other YAGPDB instance.</li>
+                    <li>Its owner adds the two lines to their <code>app.env</code> and restarts it. It needs this same version of the code.</li>
+                    <li>It checks in every 30 seconds and reports its bans, kicks and timeouts.</li>
+                    <li>If it misses 2 minutes of check-ins, Halo covers in the servers it shares with it: alerts staff, keeps a mod log, and turns on its own moderation commands.</li>
+                </ol>
+                <p class="help-block mb-0">Halo never bans or kicks because of what another instance reports.</p>
+            </div>
+        </section>
+    </div>
+</div>
+
+{{template "cp_footer" .}}
+{{end}}

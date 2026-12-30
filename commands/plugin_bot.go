@@ -226,7 +226,7 @@ func YAGCommandMiddleware(inner dcmd.RunFunc) dcmd.RunFunc {
 			}
 
 			switch resp.Type {
-			case ReasonBotMissingPerms:
+			case ReasonBotMissingPerms, ReasonStandby:
 				return &EphemeralOrGuild{
 					Content: "You're unable to run this command:\n> " + resp.Message,
 				}, nil

@@ -17,6 +17,7 @@ import (
 	"github.com/botlabs-gg/yagpdb/v2/common"
 	"github.com/botlabs-gg/yagpdb/v2/common/config"
 	"github.com/botlabs-gg/yagpdb/v2/common/internalapi"
+	"github.com/botlabs-gg/yagpdb/v2/halonet"
 	"github.com/botlabs-gg/yagpdb/v2/lib/dshardorchestrator/orchestrator/rest"
 	"github.com/botlabs-gg/yagpdb/v2/web"
 	"goji.io"
@@ -102,6 +103,9 @@ func (p *Plugin) InitWeb() {
 
 	// Ban lists shared between servers
 	bansync.RegisterOwnerRoutes(mux)
+
+	// Other YAGPDB instances connected through Halo Network
+	halonet.RegisterOwnerRoutes(mux)
 }
 
 type Host struct {

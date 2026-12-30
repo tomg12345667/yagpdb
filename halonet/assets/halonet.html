@@ -1,0 +1,96 @@
+{{define "cp_halonet"}}
+{{template "cp_head" .}}
+<header class="page-header">
+    <h2>Halo Network</h2>
+</header>
+
+{{template "cp_alerts" .}}
+
+<div class="row">
+    <div class="col-lg-7">
+        <section class="card mb-4">
+            <header class="card-header"><h2 class="card-title">Backup moderation</h2></header>
+            <div class="card-body">
+                {{with .HaloNetCoverage}}
+                    {{if .Covering}}
+                    <div class="alert alert-warning mb-3">
+                        <b>⚠️ {{.Peer.Name}} is offline.</b> {{$.HaloNetName}} is covering moderation here until it's back:
+                        moderation commands are on, and moderation actions are logged in the log channel below.
+                    </div>
+                    {{else}}
+                    <div class="alert alert-success mb-3">
+                        <b>✅ {{.Peer.Name}} handles moderation here.</b> {{$.HaloNetName}} is standing by: its moderation commands are paused,
+                        and it takes over automatically if {{.Peer.Name}} stops checking in for 2 minutes.
+                    </div>
+                    {{end}}
+                {{else}}
+                <p>No other bot on the network reports this server, so {{.HaloNetName}} handles moderation here as usual.
+                    If you also use a bot that's connected to Halo Network (like Vortex), {{.HaloNetName}} will back it up here automatically.</p>
+                {{end}}
+
+                <form method="post" action="/manage/{{.ActiveGuild.ID}}/halonet" id="halonet-form">
+                    <div class="form-group">
+                        <label for="halonet-alert">Alert channel</label>
+                        <select id="halonet-alert" name="AlertChannel" class="form-control">
+                            {{textOnlyChannelOptions .ActiveGuild.Channels .HaloNet.AlertChannel true "None"}}
+                        </select>
+                        <p class="help-block">Where {{.HaloNetName}} posts "the other bot is offline, {{.HaloNetName}} is covering" and "it's back".</p>
+                    </div>
+                    <div class="form-group">
+                        <label for="halonet-log">Backup mod log channel</label>
+                        <select id="halonet-log" name="LogChannel" class="form-control">
+                            {{textOnlyChannelOptions .ActiveGuild.Channels .HaloNet.LogChannel true "None"}}
+                        </select>
+                        <p class="help-block">While {{.HaloNetName}} is covering, every ban, unban, kick and timeout here is logged in this channel.</p>
+                    </div>
+
+                    <hr>
+                    <h3 class="h5">Live network feed</h3>
+                    <p class="text-muted">Shows moderation actions from every server on Halo Network as they happen.</p>
+                    <div class="form-group">
+                        <label for="halonet-feed">Feed channel</label>
+                        <select id="halonet-feed" name="FeedChannel" class="form-control">
+                            {{textOnlyChannelOptions .ActiveGuild.Channels .HaloNet.FeedChannel true "Off"}}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="d-block">Show</label>
+                        {{range .HaloNetKinds}}
+                        <div class="custom-control custom-checkbox custom-control-inline">
+                            <input type="checkbox" class="custom-control-input" id="halonet-kind-{{.Kind}}" name="FeedKinds" value="{{.Kind}}"{{if .On}} checked{{end}}>
+                            <label class="custom-control-label" for="halonet-kind-{{.Kind}}">{{.Label}}</label>
+                        </div>
+                        {{end}}
+                    </div>
+                    <button type="submit" class="btn btn-success">Save</button>
+                </form>
+            </div>
+        </section>
+    </div>
+
+    <div class="col-lg-5">
+        <section class="card">
+            <header class="card-header"><h2 class="card-title">Recent network activity</h2></header>
+            <div class="card-body">
+                {{if .HaloNetEvents}}
+                <ul class="list-unstyled mb-0">
+                    {{range .HaloNetEvents}}
+                    <li class="mb-2">
+                        <b>{{if eq .Kind "ban"}}🔨 Banned{{else if eq .Kind "unban"}}🕊️ Unbanned{{else if eq .Kind "kick"}}👢 Kicked{{else if eq .Kind "timeout"}}⏳ Timed out{{else}}✅ Timeout removed{{end}}</b>
+                        {{if .UserName}}{{.UserName}}{{else}}<code>{{.UserID}}</code>{{end}}
+                        <span class="text-muted">in {{if .GuildName}}{{.GuildName}}{{else}}{{.GuildID}}{{end}}</span>
+                        {{if .Reason}}<br><small class="text-muted">{{.Reason}}</small>{{end}}
+                        <br><small class="text-muted">{{formatTime .CreatedAt}} · via {{.Source}}</small>
+                    </li>
+                    {{end}}
+                </ul>
+                {{else}}
+                <p class="text-muted mb-0">Nothing yet.</p>
+                {{end}}
+            </div>
+        </section>
+    </div>
+</div>
+
+{{template "cp_footer" .}}
+{{end}}

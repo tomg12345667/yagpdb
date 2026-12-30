@@ -431,6 +431,7 @@ const (
 	ReasonUserMissingPerms
 	ReasonBotMissingPerms
 	ReasonCooldown
+	ReasonStandby
 )
 
 type CanExecuteError struct {
@@ -439,6 +440,11 @@ type CanExecuteError struct {
 }
 
 // checks if the specified user can execute the command, and if so returns the settings for said command
+// CommandStandbyHook lets a plugin pause commands in a server, e.g. Halo
+// Network pausing Halo's moderation commands while another bot covers it.
+// A non-empty return is shown to the user and the command doesn't run.
+var CommandStandbyHook func(data *dcmd.Data, cmd *YAGCommand) string
+
 func (yc *YAGCommand) checkCanExecuteCommand(data *dcmd.Data) (canExecute bool, resp *CanExecuteError, settings *CommandSettings, err error) {
 	// Check guild specific settings if not triggered from a DM
 	if data.GuildData != nil {
@@ -467,6 +473,13 @@ func (yc *YAGCommand) checkCanExecuteCommand(data *dcmd.Data) (canExecute bool, 
 			}
 
 			return false, resp, settings, nil
+		}
+
+		if CommandStandbyHook != nil {
+			if msg := CommandStandbyHook(data, yc); msg != "" {
+				resp = &CanExecuteError{Type: ReasonStandby, Message: msg}
+				return false, resp, settings, nil
+			}
 		}
 
 		member := data.GuildData.MS
