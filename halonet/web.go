@@ -31,6 +31,9 @@ var logSettings = cplogs.RegisterActionFormat(&cplogs.ActionFormat{Key: "halonet
 func (p *Plugin) InitWeb() {
 	web.AddHTMLTemplate("halonet/assets/halonet.html", pageHTML)
 	web.AddHTMLTemplate("halonet/assets/halonet_owner.html", ownerPageHTML)
+	if IsPeer() {
+		return // a peer reports to the hub; the hub's pages and API aren't used here
+	}
 	web.AddSidebarItem(web.SidebarCategoryModeration, &web.SidebarItem{
 		Name: "Halo Network",
 		URL:  "halonet",
