@@ -30,6 +30,8 @@ func RegisterOwnerRoutes(mux *goji.Mux) {
 	mux.Handle(pat.Post("/bansync/removeserver"), web.ControllerPostHandler(handleOwnerRemoveServer, get, nil))
 	mux.Handle(pat.Post("/bansync/addban"), web.ControllerPostHandler(handleOwnerAddBan, get, nil))
 	mux.Handle(pat.Post("/bansync/removeban"), web.ControllerPostHandler(handleOwnerRemoveBan, get, nil))
+	mux.Handle(pat.Post("/bansync/cleanup"), web.ControllerPostHandler(handleOwnerCleanupScan, get, nil))
+	mux.Handle(pat.Post("/bansync/cleanup/apply"), web.ControllerPostHandler(handleOwnerCleanupApply, get, nil))
 }
 
 type OwnerServerRow struct {

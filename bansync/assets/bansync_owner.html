@@ -177,9 +177,43 @@
             </div>
         </section>
 
-        <section class="card mb-4">
+        {{with .Cleanup}}{{if not .Empty}}
+        <section class="card mb-4 border-warning">
             <header class="card-header">
+                <h2 class="card-title">🧹 Clean up: review</h2>
+            </header>
+            <div class="card-body">
+                <p>Checked <b>{{.Total}}</b> bans. Tick what to remove from the list. <b>Nobody is unbanned</b>: servers keep the bans they already have.</p>
+                {{range .Notes}}<p class="text-muted small mb-1">ℹ️ {{.}}</p>{{end}}
+                {{if .Unchecked}}<p class="text-muted small">ℹ️ {{.Unchecked}} bans couldn't be checked against their server, because Halo isn't in it or can't see its bans (e.g. the Ban Sync bot handles it). They were checked for deleted accounts only.</p>{{end}}
+                <form action="/admin/bansync/cleanup/apply?list={{$list.ID}}" method="POST" onsubmit="return confirm('Remove the ticked bans from the list? Nobody will be unbanned.');">
+                    <input type="hidden" name="list_id" value="{{$list.ID}}">
+
+                    {{if .Stale}}{{template "bansync_cleanup_group" (dict "Key" "stale" "Title" "No longer banned where they came from" "Checked" true "Items" .Stale
+                        "Help" "The server that shared these bans has since unbanned them, for example while the bot was offline or with unban sharing turned off.")}}{{end}}
+                    {{if .Deleted}}{{template "bansync_cleanup_group" (dict "Key" "deleted" "Title" "Deleted accounts" "Checked" true "Items" .Deleted
+                        "Help" "These Discord accounts no longer exist, so they can't come back.")}}{{end}}
+                    {{if .LeftServers}}{{template "bansync_cleanup_group" (dict "Key" "left" "Title" "From servers that left the list" "Checked" false "Items" .LeftServers
+                        "Help" "Shared by servers that have since left this list or removed the bot. These may still be good bans, so check before removing.")}}{{end}}
+                    {{range $i, $b := .Bursts}}{{template "bansync_cleanup_group" (dict "Key" (print "burst" $i) "Checked" false "Items" $b.Items
+                        "Title" (print "Possible mass ban: " $b.Source (or (and $b.Moderator (print " by " $b.Moderator)) "") ", " ($b.Start.Format "Jan 2 15:04") "–" ($b.End.Format "15:04"))
+                        "Help" "Lots of bans from one server in a few minutes. This can be a raid cleanup, but it can also be a rogue moderator or a hacked staff account. Review before removing.")}}{{end}}
+
+                    <button type="submit" class="btn btn-warning">Remove ticked from the list</button>
+                    <a href="/admin/bansync?list={{$list.ID}}" class="btn btn-link">Cancel</a>
+                </form>
+            </div>
+        </section>
+        {{end}}{{end}}
+
+        <section class="card mb-4">
+            <header class="card-header d-flex justify-content-between align-items-center">
                 <h2 class="card-title">Bans ({{$list.Bans}}){{if gt $list.Bans .EntriesShown}} &middot; newest {{.EntriesShown}}{{end}}</h2>
+                <form action="/admin/bansync/cleanup?list={{$list.ID}}" method="POST" class="mb-0"
+                      onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='Checking… (up to a minute)';">
+                    <input type="hidden" name="list_id" value="{{$list.ID}}">
+                    <button type="submit" class="btn btn-sm btn-outline-warning"{{if not $list.Bans}} disabled{{end}}>🧹 Clean up</button>
+                </form>
             </header>
             <div class="card-body">
                 {{if .Entries}}
@@ -232,4 +266,26 @@
 
 {{template "cp_footer" .}}
 
+{{end}}
+
+{{define "bansync_cleanup_group"}}
+<div class="border rounded p-3 mb-3">
+    <div class="custom-control custom-checkbox">
+        <input type="checkbox" class="custom-control-input" id="cleanup-{{.Key}}" name="remove" value="{{.Items.IDs}}"{{if .Checked}} checked{{end}}>
+        <label class="custom-control-label" for="cleanup-{{.Key}}"><b>{{.Title}} ({{len .Items}})</b></label>
+    </div>
+    <p class="text-muted small mb-2">{{.Help}}</p>
+    <details>
+        <summary class="small">Show them</summary>
+        <table class="table table-sm mt-2 mb-0">
+            <thead><tr><th>User ID</th><th>Reason</th><th>From</th><th>By</th><th>Added</th></tr></thead>
+            <tbody>
+            {{range .Items.Shown}}
+            <tr><td><code>{{.UserID}}</code></td><td>{{.Reason}}</td><td>{{.Source}}</td><td>{{.Moderator}}</td><td class="text-nowrap">{{.CreatedAt.Format "2006-01-02 15:04"}}</td></tr>
+            {{end}}
+        </tbody>
+        </table>
+        {{if .Items.More}}<p class="small text-muted mb-0">…and {{.Items.More}} more.</p>{{end}}
+    </details>
+</div>
 {{end}}
